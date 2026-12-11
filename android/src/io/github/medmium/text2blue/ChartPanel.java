@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.InputType;
 import android.view.WindowManager;
@@ -22,13 +21,14 @@ final class ChartPanel {
     // Public resource IDs of the pinned base APK.
     static final int APP_BAR=0x7f080051, CHAT_INPUT=0x7f0800ac, EDITOR=0x7f08013e,
         HISTORY=0x7f0800f0, BACKSPACE=0x7f0800b1;
-    private static final int INK=0xff172d35, MUTED=0xff52666c, ACCENT=0xff11635f;
-    private static final int HEADER_DP=46, NAV_DP=44, ROW_DP=48;
+    private static final int HEADER_DP=54, NAV_DP=44, ROW_DP=48, PANEL_GAP=8;
     final Activity host;
+    final ChatAppearance ui;
     final ChartFiles files;
     final EditText chat;
     final LinearLayout shell,content,head,nav;
-    final TextView indicator,contextAction,empty;
+    final ImageView indicator;
+    final TextView contextAction,empty;
     final ChartTree tree=new ChartTree();
     final BaseAdapter adapter;
     final ListView list;
@@ -41,23 +41,29 @@ final class ChartPanel {
     List<ChartTree.Row> items=Collections.emptyList();
 
     ChartPanel(Activity host) {
-        this.host=host;files=new ChartFiles(this);chat=(EditText)host.findViewById(CHAT_INPUT);
-        shell=column();shell.setBackgroundColor(Color.WHITE);
+        this.host=host;ui=new ChatAppearance(host);files=new ChartFiles(this);chat=(EditText)host.findViewById(CHAT_INPUT);
+        shell=column();shell.setBackground(ui.surface(ui.paper,ui.line,16));shell.setClipToOutline(true);
+        shell.setPadding(dp(1),dp(1),dp(1),dp(1));
         composer=mountChatLayout();
-        head=row();head.setPadding(dp(14),0,dp(12),0);head.setBackgroundColor(0xfff2f7f5);
+        head=row();head.setPadding(dp(12),0,dp(14),0);head.setBackground(ui.touch(ui.paper,0,16));
         head.setFocusable(true);shell.addView(head,-1,dp(HEADER_DP));
-        TextView title=text("病历模板",16,INK);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        ImageView mark=new ImageView(host);mark.setImageDrawable(ui.icon(DeskIcon.Shape.LIBRARY,20,ui.accent));
+        mark.setScaleType(ImageView.ScaleType.CENTER);mark.setBackground(ui.surface(ui.tint,0,9));
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);head.addView(mark,dp(32),dp(32));
+        TextView title=text("病历模板",17,ui.ink);title.setPadding(dp(10),0,0,0);title.setTypeface(ChatAppearance.MEDIUM);
         head.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        indicator=text("",14,ACCENT);head.addView(indicator);
+        indicator=new ImageView(host);indicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(indicator,dp(18),dp(18));
         head.setOnClickListener(new View.OnClickListener(){public void onClick(View v){show(!expanded);}});
         content=column();shell.addView(content,-1,-2);
         nav=row();nav.setPadding(dp(8),0,dp(6),0);content.addView(nav,-1,dp(NAV_DP));
-        TextView root=text("全部条目",14,INK);root.setPadding(dp(6),0,0,0);
+        TextView root=text("全部条目",13,ui.muted);root.setSingleLine();root.setPadding(dp(6),0,0,0);
         nav.addView(root,new LinearLayout.LayoutParams(0,-2,1));
         fileButton("导入",new View.OnClickListener(){public void onClick(View v){files.importFile();}});
         fileButton("导出",new View.OnClickListener(){public void onClick(View v){files.exportFile();}});
-        contextAction=text("＋ 条目",14,ACCENT);contextAction.setPadding(dp(8),0,dp(8),0);contextAction.setGravity(Gravity.CENTER);
-        contextAction.setFocusable(true);contextAction.setContentDescription("新建顶层条目");nav.addView(contextAction,-2,-1);
+        contextAction=text("＋ 新建",14,ui.accent);contextAction.setPadding(dp(9),0,dp(10),0);contextAction.setGravity(Gravity.CENTER);
+        contextAction.setBackground(ui.touch(ui.tint,0,10));contextAction.setTypeface(ChatAppearance.MEDIUM);
+        contextAction.setFocusable(true);contextAction.setContentDescription("新建顶层条目");nav.addView(contextAction,-2,dp(36));
         contextAction.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addAt(ChartStore.HOME);}});
         list=new ListView(host){
             @Override protected void onMeasure(int width,int height){
@@ -81,9 +87,9 @@ final class ChartPanel {
                 return new ItemRow(r).swipe;
             }
         };list.setAdapter(adapter);
-        empty=text("",14,MUTED);empty.setPadding(dp(16),0,dp(16),0);empty.setGravity(Gravity.CENTER_VERTICAL);
+        empty=text("",14,ui.muted);empty.setPadding(dp(16),0,dp(16),0);empty.setGravity(Gravity.CENTER_VERTICAL);
         content.addView(empty,-1,dp(50));
-        View line=new View(host);line.setBackgroundColor(0xffd9e4df);shell.addView(line,-1,dp(1));
+        ui.toolbar();
         show(false);
     }
     private FrameLayout mountChatLayout(){
@@ -96,6 +102,7 @@ final class ChartPanel {
 
         LinearLayout page=column(), body=column(), middle=column();
         root.addView(page,-1,-1);
+        page.setBackgroundColor(ui.canvas);
         page.addView(bar,-1,-2);
         page.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         // The composer is measured first. Only the remaining height goes to the tree and messages.
@@ -105,7 +112,7 @@ final class ChartPanel {
                 if(MeasureSpec.getMode(height)==MeasureSpec.AT_MOST){
                     int available=MeasureSpec.getSize(height);
                     // Keep the toggle reachable even when a long draft fills a collapsed page.
-                    int reserved=dp(HEADER_DP)+dp(1);
+                    int reserved=dp(HEADER_DP)+2*dp(1)+2*dp(PANEL_GAP);
                     if(expanded)reserved+=dp(NAV_DP)+dp(ROW_DP);
                     int desired=expanded?available/2:available;
                     int limit=Math.min(available,Math.max(dp(60),Math.min(desired,available-reserved)));
@@ -115,15 +122,19 @@ final class ChartPanel {
             }
         };
         body.addView(composer,-1,-2);composer.addView(editor,-1,-2);
-        middle.addView(shell,-1,-2);
+        LinearLayout.LayoutParams panelSize=new LinearLayout.LayoutParams(-1,-2);
+        panelSize.setMargins(dp(12),dp(PANEL_GAP),dp(12),dp(PANEL_GAP));middle.addView(shell,panelSize);
         FrameLayout messages=new FrameLayout(host);
         middle.addView(messages,new LinearLayout.LayoutParams(-1,0,1));
-        messages.addView(history,-1,-1);messages.addView(backspace,floating);
+        messages.addView(history,-1,-1);
+        ui.history(messages,(androidx.cardview.widget.CardView)history);
+        messages.addView(backspace,floating);ui.composer(chat,editor);
         return composer;
     }
     int dp(float n){return Math.round(host.getResources().getDisplayMetrics().density*n);}
     private void fileButton(String label,View.OnClickListener action){
-        TextView button=text(label,14,ACCENT);button.setGravity(Gravity.CENTER);
+        TextView button=text(label,14,ui.accent);button.setGravity(Gravity.CENTER);
+        button.setBackground(ui.touch(Color.TRANSPARENT,0,10));
         button.setFocusable(true);button.setContentDescription(label+"模板条目");
         nav.addView(button,dp(48),-1);button.setOnClickListener(action);
     }
@@ -146,7 +157,8 @@ final class ChartPanel {
         }
         if(!open){if(editing!=null)editing.cancel();closeActions();}
         expanded=open;content.setVisibility(open?View.VISIBLE:View.GONE);composer.requestLayout();
-        indicator.setText(open?"收起  ▴":"展开  ▾");head.setContentDescription(open?"收起病历模板":"展开病历模板");
+        indicator.setImageDrawable(ui.icon(open?DeskIcon.Shape.UP:DeskIcon.Shape.DOWN,18,ui.muted));
+        head.setContentDescription(open?"收起病历模板":"展开病历模板");
     }
     int indexOf(long id){
         for(int i=0;i<items.size();i++)if(items.get(i).node.id==id)return i;
@@ -162,7 +174,7 @@ final class ChartPanel {
         if(reload)tree.replace(store.catalog());
         items=tree.visible();
         list.setVisibility(items.isEmpty()?View.GONE:View.VISIBLE);
-        empty.setText("还没有条目，点上方「＋ 条目」开始。");empty.setVisibility(items.isEmpty()?View.VISIBLE:View.GONE);
+        empty.setText("暂无模板，点「新建」添加条目");empty.setVisibility(items.isEmpty()?View.VISIBLE:View.GONE);
         adapter.notifyDataSetChanged();
         if(!items.isEmpty()){
             int start=indexOf(anchor);if(start<0)start=Math.max(0,Math.min(first,items.size()-1));
@@ -178,16 +190,21 @@ final class ChartPanel {
         final ChartStore.Node node;
         final LinearLayout face;
         final ChartNameField name;
-        final TextView arrow,add,save,cancel,delete;
+        final ImageView arrow;
+        final TextView add,save,cancel,delete;
         final ChartSwipeRow swipe;
         ItemRow(ChartTree.Row entry){
             row=entry;node=entry.node;
             face=row();face.setFocusable(true);
-            face.setPadding(dp(6+Math.min(5,entry.depth)*12),0,dp(4),0);face.setBackgroundColor(Color.WHITE);
-            arrow=text(tree.isOpen(node.id)?"▾":"▸",15,MUTED);arrow.setGravity(Gravity.CENTER);
+            face.setPadding(dp(3+Math.min(5,entry.depth)*12),0,dp(4),0);face.setBackground(ui.touch(ui.paper,0,0));
+            arrow=new ImageView(host);arrow.setScaleType(ImageView.ScaleType.CENTER);
+            arrow.setImageDrawable(ui.icon(tree.isOpen(node.id)?DeskIcon.Shape.OPEN_FOLDER:
+                tree.hasChildren(node.id)?DeskIcon.Shape.FOLDER:DeskIcon.Shape.DOCUMENT,19,
+                tree.hasChildren(node.id)?ui.accent:ui.muted));
             face.addView(arrow,dp(44),-1);
             arrow.setFocusable(true);arrow.setOnClickListener(new View.OnClickListener(){public void onClick(View v){toggleChildren();}});
-            name=new ChartNameField(host,node.title,"条目名称",this);
+            name=new ChartNameField(host,node.title,"条目名称",this,ui);
+            if(entry.depth==0)name.setTypeface(ChatAppearance.MEDIUM);
             face.addView(name,new LinearLayout.LayoutParams(0,dp(40),1));
             add=button("＋","");add.setTextSize(20);
             add.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addAt(node.id);}});
@@ -205,7 +222,7 @@ final class ChartPanel {
             delete.setBackgroundColor(0xffa92e32);delete.setFocusable(true);
             delete.setOnClickListener(new View.OnClickListener(){public void onClick(View v){closeActions();confirmDelete(node);}});
             TextView edit=text("编辑",15,Color.WHITE);edit.setGravity(Gravity.CENTER);
-            edit.setBackgroundColor(ACCENT);edit.setFocusable(true);edit.setContentDescription("编辑："+node.title);
+            edit.setBackgroundColor(0xff235943);edit.setFocusable(true);edit.setContentDescription("编辑："+node.title);
             edit.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
                 if(editing!=null)editing.cancel();
                 closeActions();form(node.parent,node);
@@ -220,14 +237,16 @@ final class ChartPanel {
             tree.toggle(node.id);refresh(false,-1);
         }
         TextView button(String title,String desc){
-            TextView b=text(title,14,ACCENT);b.setGravity(Gravity.CENTER);b.setContentDescription(desc);
+            TextView b=text(title,14,ui.accent);b.setGravity(Gravity.CENTER);b.setContentDescription(desc);
             b.setFocusable(true);face.addView(b,dp(48),-1);return b;
         }
         void display(boolean active){
             face.setContentDescription(active?null:"条目："+node.title);
             delete.setContentDescription("删除："+node.title);
-            arrow.setVisibility(active?View.GONE:tree.hasChildren(node.id)?View.VISIBLE:View.INVISIBLE);
-            arrow.setContentDescription((tree.isOpen(node.id)?"收起子项：":"展开子项：")+node.title);
+            boolean branch=tree.hasChildren(node.id);
+            arrow.setVisibility(active?View.GONE:View.VISIBLE);arrow.setClickable(branch);arrow.setFocusable(branch);
+            arrow.setImportantForAccessibility(branch?View.IMPORTANT_FOR_ACCESSIBILITY_YES:View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            arrow.setContentDescription(branch?(tree.isOpen(node.id)?"收起子项：":"展开子项：")+node.title:null);
             add.setContentDescription("在"+node.title+"下新建");add.setVisibility(active?View.GONE:View.VISIBLE);
             save.setVisibility(active?View.VISIBLE:View.GONE);cancel.setVisibility(active?View.VISIBLE:View.GONE);
             swipe.editing=active;

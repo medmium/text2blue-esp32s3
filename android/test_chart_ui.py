@@ -132,7 +132,7 @@ def add(parent,title,body):
  if body:tap('条目正文');type_(body)
  tap('保存')
 def run():
- n=app_start();assert editor(n)['text'] in ('','轻触这里开始输入...')
+ n=app_start();assert editor(n)['text'] in ('','输入待发送文字')
  tap(editor(n)['resource-id'],n);type_('PRE_END');adb('shell','input','keyevent','21','21','21');back()
  tap('展开病历模板');pick('条目：呼吸内科');pick('条目：心血管内科');n=ui()
  assert item(n,'条目：肺炎') and item(n,'条目：高血压')

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 from manifest import edit
+from colors import apply_palette
 
 BASE_HASH="0ab5d70e6226887fc57fb33bb0eb02c4c1d23c408293725ff017de5cdd4c022a"
 SIGNATURE=re.compile(r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))",re.I)
@@ -41,6 +42,7 @@ def main():
                 if SIGNATURE.fullmatch(item.filename):continue
                 payload=old.read(item)
                 if item.filename=="AndroidManifest.xml":payload=edit(payload)
+                elif item.filename=="resources.arsc":payload=apply_palette(payload)
                 z.writestr(item,payload)
             z.writestr("classes2.dex",dex.read_bytes(),compress_type=ZIP_DEFLATED)
         run(a.zipalign,"-f","4",t/"unsigned.apk",t/"aligned.apk")
@@ -54,7 +56,11 @@ def main():
             assert len(set(new.namelist()))==len(new.namelist())
             assert {n for n in new.namelist() if not SIGNATURE.fullmatch(n)}=={n for n in old.namelist() if not SIGNATURE.fullmatch(n)}|{"classes2.dex"}
             for n in old.namelist():
-                if n!="AndroidManifest.xml" and not SIGNATURE.fullmatch(n):assert new.read(n)==old.read(n),n
+                if SIGNATURE.fullmatch(n):continue
+                expected=old.read(n)
+                if n=="AndroidManifest.xml":expected=edit(expected)
+                elif n=="resources.arsc":expected=apply_palette(expected)
+                assert new.read(n)==expected,n
         a.out.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(t/"release.apk",a.out)
         print(a.out)
 if __name__=="__main__": main()

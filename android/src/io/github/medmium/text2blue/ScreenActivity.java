@@ -16,6 +16,8 @@ import java.util.concurrent.Executors;
 
 public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     private static final int SCREEN_MENU = 0x6f100001, TIMING_MENU = 0x6f100002;
+    private static final int CONNECT=0x7f080056, CONNECTED=0x7f080057, DISCONNECT=0x7f080058,
+        NAME=0x7f080059, ABOUT=0x7f08000e, SHARE=0x7f08015d, PRIVACY=0x6f100003, AGREEMENT=0x6f100004;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private boolean foreground, disposed;
     private Controls controls;
@@ -41,13 +43,28 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
 
     @Override public boolean onCreateOptionsMenu(Menu menu) {
         super.onCreateOptionsMenu(menu);
+        menu.removeItem(ABOUT);menu.removeItem(SHARE);
+        MenuItem name=menu.findItem(NAME);
+        CharSequence deviceName=name.getTitle();
+        name.setTitle("重命名接收器").setVisible(y).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        menu.findItem(DISCONNECT).setVisible(y);
+        if(templates!=null)templates.ui.connection(menu.findItem(y?CONNECTED:CONNECT),y,deviceName);
         if (menu.findItem(SCREEN_MENU) == null)
-            menu.add(0, SCREEN_MENU, 104, "接收器屏幕").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+            menu.add(0, SCREEN_MENU, 60, "接收器屏幕").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         if (menu.findItem(TIMING_MENU) == null)
-            menu.add(0, TIMING_MENU, 105, "中文输入速度").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+            menu.add(0, TIMING_MENU, 70, "中文输入速度").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        android.view.SubMenu legal=menu.addSubMenu(0,0,130,"协议与隐私");
+        legal.add(0,AGREEMENT,0,"用户许可协议");legal.add(0,PRIVACY,1,"隐私政策");
         return true;
     }
     @Override public boolean onOptionsItemSelected(MenuItem item) {
+        if(item.hasSubMenu())return false;
+        if(item.getItemId()==AGREEMENT || item.getItemId()==PRIVACY){
+            android.content.Intent reader=new android.content.Intent();
+            reader.setClassName(this,"com.lvgg.text2blue.WebViewActivity");
+            reader.setAction(item.getItemId()==PRIVACY?"privacy":"user_detail");
+            startActivity(reader);return true;
+        }
         if (item.getItemId() == TIMING_MENU) {
             if (timing == null) timing = new TimingDialog(this, worker);
             timing.open(); return true;

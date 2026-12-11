@@ -4,7 +4,8 @@ import struct
 PACKAGE = "io.github.medmium.text2blue.screen"
 ACTIVITY = "io.github.medmium.text2blue.ScreenActivity"
 LABEL = "跨屏通·屏控版"
-VERSION = "1.8.1-screen.12"
+VERSION = "1.8.1-screen.13"
+OLD_PAGES = {"com.lvgg.text2blue.ui.ShareActivity", "com.lvgg.text2blue.ui.AboutActivity"}
 
 def u16(b, i): return struct.unpack_from("<H", b, i)[0]
 def u32(b, i): return struct.unpack_from("<I", b, i)[0]
@@ -32,14 +33,28 @@ def edit(xml):
     def index(value):
         if value not in strings: strings.append(value)
         return strings.index(value)
+    retained = [pool]
+    removed = set()
+    skip_depth = 0
     for c in chunks[1:]:
+        if skip_depth:
+            if u16(c, 0)==0x102: skip_depth += 1
+            elif u16(c, 0)==0x103: skip_depth -= 1
+            continue
+        retained.append(c)
         if u16(c, 0)!=0x102: continue
         elem = strings[u32(c,20)]
         offsets = range(16+u16(c,24),16+u16(c,24)+u16(c,26)*u16(c,28),u16(c,26))
         attrs = {strings[u32(c,i+4)]:i for i in offsets}
-        launcher = elem=="activity" and strings[u32(c,attrs["name"]+16)]=="com.lvgg.text2blue.MainActivity"
+        activity_name = strings[u32(c,attrs["name"]+16)] if elem=="activity" else None
+        if activity_name in OLD_PAGES:
+            removed.add(activity_name)
+            retained.pop()
+            skip_depth=1
+            continue
+        launcher = activity_name=="com.lvgg.text2blue.MainActivity"
         changes = {}
-        if elem=="manifest": changes.update(package=PACKAGE,versionCode=13,versionName=VERSION)
+        if elem=="manifest": changes.update(package=PACKAGE,versionCode=14,versionName=VERSION)
         if elem=="application" or launcher: changes["label"]=LABEL
         if launcher: changes["name"]=ACTIVITY
         for key,value in changes.items():
@@ -50,7 +65,8 @@ def edit(xml):
             else:
                 k=index(value);put(c,i+8,k);c[i+15]=3;put(c,i+16,k)
             edits.append((elem,key))
-    assert len(edits)==6
+    assert len(edits)==6 and removed==OLD_PAGES and skip_depth==0
+    chunks=retained
     data=bytearray();offsets=bytearray()
     for s in strings:
         raw=s.encode("utf-16le");offsets.extend(struct.pack("<I",len(data)))

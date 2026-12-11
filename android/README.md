@@ -1,11 +1,12 @@
 # 跨屏通 Android 扩展
 
-在自己的「跨屏通 V1.8.1」APK 上增加聊天页病历模板和接收器屏幕设置。原版的 DEX、资源表和布局保持原样，新增界面放在第二个 DEX。扩展复用当前蓝牙连接。仓库只包含扩展、编译用的接口声明、构建工具及测试。原 APK、签名密钥和构建产物由使用者在本地保管。
+在自己的「跨屏通 V1.8.1」APK 上增加聊天页病历模板和接收器屏幕设置。原版 DEX 提供蓝牙收发。新增界面位于第二个 DEX，构建时统一六个主题色，并从安装清单中移除旧版关于和分享页面。扩展复用当前蓝牙连接。仓库只包含扩展、编译用的接口声明、构建工具及测试。原 APK、签名密钥和构建产物由使用者在本地保管。
 
 ## 源码导航
 
 | 位置 | 内容 |
 | --- | --- |
+| [ChatAppearance.java](src/io/github/medmium/text2blue/ChatAppearance.java) | 聊天页配色、连接按钮、消息记录与输入框 |
 | [ChartPanel.java](src/io/github/medmium/text2blue/ChartPanel.java) | 聊天页内的树形浏览、模板编辑和草稿插入 |
 | [ChartTree.java](src/io/github/medmium/text2blue/ChartTree.java) | 按条目 ID 保存展开状态，生成带层级的可见条目 |
 | [ChartNameField.java](src/io/github/medmium/text2blue/ChartNameField.java) | 行内名称框的只读状态、编辑状态和输入法操作 |
@@ -24,7 +25,7 @@
 ## 手机操作
 
 1. 安装「跨屏通·屏控版」。它可与原版共存，应用内历史及偏好各自独立。一次只能有一个客户端连接接收器，请先在旧版中断开连接。
-2. 打开屏控版，按原流程连接 GEEK。在右上角菜单选择 **接收器屏幕**。面板会读取板子的实际设置，打开面板不会写入。
+2. 打开屏控版，点顶部蓝牙按钮连接 GEEK。连接后，按钮显示设备名，再次点击可选择接收器。在右上角菜单选择 **接收器屏幕**。面板会读取板子的实际设置，打开面板不会写入。
 3. 开启 **显示屏幕**，滑动选择 **1% 至 100%** 的背光亮度，也可以直接关屏。拨动开关立即发送，拖动滑块时背光跟随变化，松手会发送最终亮度。板子确认后，面板会显示 **已亮屏 · 已同步** 或 **已关屏 · 已同步**。**完成** 只关闭面板。
 4. 关屏时背光和显示同时关闭。收发文字、USB 键盘和长按 BOOT 切换电脑模式都照常工作。重新开启后显示最新一页和日志。
 
@@ -35,6 +36,8 @@
 使用屏控版 1.8.1-screen.10 或更高版本和支持调速的 GEEK 固件。连接后在右上角 **⋮ → 中文输入速度** 拖动滑块，以 1 毫秒为单位设置 2–30 毫秒的按键等待。点 **快速 4 毫秒** 或 **原速 20 毫秒** 可直接切换。手机读回板子的实际值并显示保存状态。拔电前可等到 **已生效 · 已保存到接收器**。设置由接收器记住，两种电脑模式共用。等待越短越快，遇到错字可逐步调大。
 
 调速和屏控共用已有的加密蓝牙控制特征，不需要为这一版重新配对。旧屏控固件仍能调光，速度页会提示升级。英文、数字及已存病历模板均不受影响。
+
+在聊天页右上角的 **协议与隐私** 可以查看用户许可协议和隐私政策。
 
 ## 病历模板
 
@@ -93,6 +96,8 @@ python3 android/test_link.py
 python3 android/test_chart_store.py --serial "$ANDROID_SERIAL" --android-jar "$ANDROID_JAR" --d8 "$BUILD_TOOLS/d8"
 # 在已安装新版 APK、初始草稿为空的专用模拟器上测试真实界面
 python3 android/test_chart_ui.py --serial emulator-5554
+# 在独立模拟器检查菜单、发送记录和空状态
+python3 android/test_chat_design.py --serial emulator-5554
 # 在初始模板和下载目录均未经修改的专用模拟器验证文件往返
 python3 android/test_chart_files_ui.py --serial emulator-5554
 ```
@@ -101,9 +106,9 @@ python3 android/test_chart_files_ui.py --serial emulator-5554
 
 | 项目 | 值 |
 | --- | --- |
-| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.12`（versionCode 13） |
+| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.13`（versionCode 14） |
 | 原版 1.8.1 APK SHA-256 | `0ab5d70e6226887fc57fb33bb0eb02c4c1d23c408293725ff017de5cdd4c022a` |
-| 已交付屏控版 APK SHA-256 | `d217e88102a55ce46ff814e802fa045ccfeb4570992f4d344b1e843faaaefa84` |
+| 已交付屏控版 APK SHA-256 | `e70ea9747aceae8eecde123bb7f8cacbc646ec21da2f3e9ef8e54ff455604aef` |
 
 重建该版本时使用了 JDK 21、Android API 23 的 android.jar 和 DX 1.16。不同的 DEX 工具、ZIP 时间戳或签名密钥都可能改变整包摘要。使用不同签名的 APK 无法覆盖已安装的屏控版。
 

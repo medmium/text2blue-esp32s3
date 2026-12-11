@@ -1,7 +1,6 @@
 package io.github.medmium.text2blue;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -21,14 +20,14 @@ final class ChartNameField extends EditText {
     private final String label;
     private boolean editing,backDown;
 
-    ChartNameField(Context ctx,String title,String label,Actions actions) {
+    ChartNameField(Context ctx,String title,String label,Actions actions,ChatAppearance ui) {
         super(ctx);this.actions=actions;this.label=label;
         setSingleLine(true);setInputType(InputType.TYPE_CLASS_TEXT);keys=getKeyListener();
         setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        setTextSize(15);setTextColor(0xff172d35);setText(title);setMinWidth(0);
+        setTextSize(15);setTextColor(ui.ink);setText(title);setMinWidth(0);
         float density=getResources().getDisplayMetrics().density;
-        outline.setCornerRadius(4*density);outline.setColor(Color.WHITE);
-        outline.setStroke(Math.max(1,Math.round(density)),0xff11635f);
+        outline.setCornerRadius(8*density);outline.setColor(ui.entry);
+        outline.setStroke(Math.max(1,Math.round(density)),ui.accent);
         setMode(false);
         setOnEditorActionListener(new TextView.OnEditorActionListener(){
             public boolean onEditorAction(TextView v,int action,KeyEvent e){

@@ -34,7 +34,7 @@ def file_button():
 
 def run():
     n = t.app_start()
-    assert t.editor(n)['text'] in ('','轻触这里开始输入...')
+    assert t.editor(n)['text'] in ('','输入待发送文字')
     t.tap(t.editor(n)['resource-id'], n)
     t.type_('KEEP')
     t.back()
