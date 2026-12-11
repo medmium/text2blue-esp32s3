@@ -42,20 +42,15 @@ rx::AutoText outgoing;
 rx::Config config;
 lcdlog::State timeline; // Access under mx; display I/O always runs outside the mutex.
 uint32_t linkEpoch=0, typedInBatch=0;
+rx::ModeSelection modes; // Both the button and USB management commands run on loop().
+rx::BootButton bootButton;
+bool modeSaved=true;
 #ifdef RX_GEEK_LCD
 GeekPanel display;
 bool screenReady=false;
 lcdlog::Message screenText;
 lcdlog::Page paintedPage;
 uint32_t drawnTextRevision=0;
-void pageButton(){
-  static bool previous=true,stable=true;static uint32_t since=0;
-  bool up=digitalRead(0);auto now=millis();
-  if(previous!=up){previous=up;since=now;}
-  if(stable!=up && uint32_t(now-since)>=35){
-    stable=up;if(!up){Guard g;screenText.previous();}
-  }
-}
 lcdlog::Strip screenStrip;
 lcdlog::State painted;
 uint32_t frames=0;
@@ -78,6 +73,23 @@ void serviceDisplay(bool force=false){
   paintedPage=page;drawnTextRevision=revision;painted=copy;++frames;lastDraw=now;
 }
 #endif
+void applyMode(){
+  {Guard g;
+    if(!modes.apply(outgoing.used!=0))return;
+    timeline.mode=modes.current;
+    timeline.add(modes.current==rx::HostMode::Ubuntu?lcdlog::Kind::UbuntuMode:lcdlog::Kind::WinMode,millis());
+  }
+  // A mode change is infrequent. Never write NVS in a BLE callback or inside the lock.
+  modeSaved=prefs.putUChar("host_mode",uint8_t(modes.current))==1;
+  if(!modeSaved){Guard g;timeline.add(lcdlog::Kind::SaveError,millis());}
+}
+void serviceButton(){
+  const auto action=bootButton.sample(digitalRead(0)!=LOW,millis());
+  if(action==rx::Gesture::Toggle)modes.requested=rx::otherMode(modes.requested);
+#ifdef RX_GEEK_LCD
+  if(action==rx::Gesture::Page){Guard g;screenText.previous();}
+#endif
+}
 char bleName[21]="CH9141ESP32-S3";
 bool needAdv=false,saveName=false,renameTail=false;
 int active=-1;
@@ -161,8 +173,18 @@ void hexDigit(uint8_t digit){
   uint8_t k=rx::hexUsage(digit);
   keys.pressRaw(k);delay(20);keys.releaseRaw(k);delay(20);
 }
-// Windows Alt+keypad-plus Unicode input. Digit reports are computed only from text.
-void typeUnicode(uint16_t u){
+// Fixed text entry sequences. Always finish a character in the mode it started in.
+void typeUnicode(uint16_t u,rx::HostMode mode){
+  if(mode==rx::HostMode::Ubuntu){
+    keys.pressRaw(0xE0);keys.pressRaw(0xE1);delay(20); // Left Ctrl and Shift
+    keys.pressRaw(0x18);delay(20);keys.releaseRaw(0x18);delay(12); // U
+    keys.releaseRaw(0xE1);keys.releaseRaw(0xE0);delay(20);
+    for(int shift=12;shift>=0;shift-=4)hexDigit((u>>shift)&15);
+    // Space commits the GTK/IBus preedit without sending Enter to a prompt.
+    keys.pressRaw(0x2c);delay(20);keys.releaseRaw(0x2c);delay(24);
+    return;
+  }
+  // Windows Alt+keypad-plus.
   // Arduino ESP32 2.x press(KEY_LEFT_ALT) changes the modifier locally
   // but passes usage 0 to pressRaw(), so no separate report is sent.
   keys.pressRaw(0xE2);delay(24);
@@ -179,9 +201,9 @@ void emitNext(){
     if(!outgoing.pop(u))return;
     session=box.epoch;link=linkEpoch;
   }
-  // No BLE lock is held while HID waits for Windows. One character per loop.
+  // No BLE lock is held while HID waits for the host. One character per loop.
   if(u<127){keys.press(uint8_t(u));delay(8);keys.releaseAll();delay(8);}
-  else typeUnicode(u);
+  else typeUnicode(u,modes.current);
   {Guard g;
     if(link==linkEpoch && USB){
       timeline.key();++typedInBatch;
@@ -192,6 +214,13 @@ void emitNext(){
     if(box.epoch==session && !outgoing.used && !outgoing.lead && !outgoing.overrun && !strcmp(lastResult,"RECEIVED"))lastResult="TYPED";}
 }
 void command(const char* line){
+  if(!strcmp(line,"MODE") || !strcmp(line,"MODE UBUNTU") || !strcmp(line,"MODE WINDOWS")){
+    if(line[4])modes.requested=!strcmp(line+5,"UBUNTU")?rx::HostMode::Ubuntu:rx::HostMode::Windows;
+    applyMode();
+    port.printf("RX1 MODE %s %s\n",rx::modeName(modes.current),
+      modes.pending()?rx::modeName(modes.requested):(modeSaved?"SAVED":"VOLATILE"));
+    return;
+  }
 #ifdef RX_GEEK_LCD
   if(!strcmp(line,"LCDPAGE")){
     // Explicit local USB query for the glyphs in the last completed frame.
@@ -249,10 +278,11 @@ void servicePort(){
 void setup(){
   mx=xSemaphoreCreateMutex();configASSERT(mx);
   timeline.add(lcdlog::Kind::Boot,millis());
-#ifdef RX_GEEK_LCD
   pinMode(0,INPUT_PULLUP);
-#endif
-  prefs.begin("text2blue",false);String name=prefs.getString("name",bleName);
+  bootButton.sample(digitalRead(0)!=LOW,millis());
+  prefs.begin("text2blue",false);modes.load(prefs.getUChar("host_mode",0));
+  timeline.mode=modes.current;
+  String name=prefs.getString("name",bleName);
   if(rx::validName((const uint8_t*)name.c_str(),name.length()))strlcpy(bleName,name.c_str(),sizeof bleName);
   config.setName(bleName);
   USB.productName("Text2Blue S3");port.begin();port.setTxTimeoutMs(250);keys.begin();USB.begin();
@@ -284,9 +314,9 @@ void loop(){
   {Guard g;restart=needAdv;needAdv=false;save=saveName;saveName=false;memcpy(name,bleName,sizeof name);}
   if(save)prefs.putString("name",name);
   if(restart)announce();
-  servicePort();emitNext();
+  servicePort();serviceButton();applyMode();emitNext();
 #ifdef RX_GEEK_LCD
-  pageButton();serviceDisplay();
+  serviceDisplay();
 #endif
   delay(2);
 }

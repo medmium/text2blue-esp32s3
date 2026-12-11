@@ -37,6 +37,9 @@ struct Strip {
 };
 inline art::Label message(Kind k) {
   switch(k){
+    case Kind::WinMode:return art::WinMode;
+    case Kind::UbuntuMode:return art::UbuntuMode;
+    case Kind::SaveError:return art::SaveError;
     case Kind::Boot:return art::Boot;
     case Kind::Connected:return art::Connected;
     case Kind::Disconnected:return art::Disconnected;
@@ -51,11 +54,12 @@ inline art::Label message(Kind k) {
   return art::Boot;
 }
 template<class Push> void paint(Strip& b,const State& s,const Page& page,const uint8_t* font,Push push){
-  b.clear(26,panel);b.bar(0,0,3,25,teal);b.label(9,3,art::Title,ink);
+  b.clear(26,panel);b.bar(0,0,3,25,teal);if(page.pages==1)b.label(9,3,art::Title,ink);
+  b.label(79,3,s.mode==rx::HostMode::Ubuntu?art::Ubuntu:art::Win,teal);
   b.bar(139,10,5,5,s.usb?teal:dim);b.label(149,3,art::USB,s.usb?ink:dim);
   b.bar(192,10,5,5,s.ble?teal:dim);b.label(202,3,art::BLE,s.ble?ink:dim);
   if(page.pages>1){
-    int x=b.number(79,3,page.number,dim);x=b.label(x,3,art::Slash,dim);b.number(x,3,page.pages,dim);
+    int x=b.number(9,3,page.number,dim);x=b.label(x,3,art::Slash,dim);b.number(x,3,page.pages,dim);
   }
   b.bar(0,25,240,1,rule);push(0,26,b.pixels);
   for(unsigned row=0;row<3;++row){
@@ -82,7 +86,7 @@ template<class Push> void paint(Strip& b,const State& s,const Page& page,const u
       const auto& e=s.at(i);const uint32_t t=e.timeMs/1000;
       int x=b.number(6,1,t/3600%100,dim,2);x=b.label(x,1,art::Colon,dim);
       x=b.number(x,1,t/60%60,dim,2);x=b.label(x,1,art::Colon,dim);b.number(x,1,t%60,dim,2);
-      const bool warn=e.kind==Kind::Invalid||e.kind==Kind::Full||e.kind==Kind::Dropped;
+      const bool warn=e.kind==Kind::Invalid||e.kind==Kind::Full||e.kind==Kind::Dropped||e.kind==Kind::SaveError;
       x=b.label(71,1,message(e.kind),warn?amber:(i+1==s.size?teal:ink));
       if(e.kind==Kind::Packet||e.kind==Kind::Sent){
         x=b.number(x+4,1,e.count,ink);

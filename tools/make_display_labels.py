@@ -4,7 +4,8 @@ from argparse import ArgumentParser
 from PIL import Image, ImageDraw, ImageFont
 
 labels = {
-    'Title':'接收日志', 'Boot':'接收器就绪', 'Connected':'蓝牙已连接',
+    'Win':'WIN', 'Ubuntu':'Ubuntu', 'WinMode':'切换为 Windows', 'UbuntuMode':'切换为 Ubuntu',
+    'SaveError':'模式未保存', 'Title':'接收日志', 'Boot':'接收器就绪', 'Connected':'蓝牙已连接',
     'Disconnected':'蓝牙已断开', 'Online':'USB 已连接', 'Offline':'USB 已断开',
     'Packet':'收到', 'Sent':'已发键', 'Invalid':'无效文本', 'Full':'队列已满',
     'Dropped':'USB 离线丢弃', 'Bytes':'字节', 'Chars':'字', 'Total':'累计',

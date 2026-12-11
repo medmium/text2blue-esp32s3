@@ -1,14 +1,16 @@
 #pragma once
 #include <stdint.h>
+#include "host_mode.hpp"
 
 namespace lcdlog {
-enum class Kind : uint8_t {Boot, Connected, Disconnected, Online, Offline, Packet, Sent, Invalid, Full, Dropped};
+enum class Kind : uint8_t {Boot, Connected, Disconnected, Online, Offline, Packet, Sent, Invalid, Full, Dropped, WinMode, UbuntuMode, SaveError};
 struct Entry { Kind kind; uint32_t timeMs, count; };
 struct State {
   Entry rows[4]{};
   uint32_t revision=0, bytes=0, chars=0;
   uint8_t start=0, size=0;
   bool usb=false, ble=false;
+  rx::HostMode mode=rx::HostMode::Windows;
   const Entry& at(unsigned i) const { return rows[(start+i)%4]; }
   void add(Kind kind,uint32_t now,uint32_t count=0) {
     ++revision;
