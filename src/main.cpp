@@ -8,6 +8,11 @@
 #include <USBHIDKeyboard.h>
 #include "esp_gap_ble_api.h"
 #include "auto_text.hpp"
+#include "display_log.hpp"
+#ifdef RX_GEEK_LCD
+#include "geek_panel.hpp"
+#include "log_screen.hpp"
+#endif
 #include <BLESecurity.h>
 
 #ifndef CONFIG_IDF_TARGET_ESP32S3
@@ -35,6 +40,44 @@ struct Guard { Guard(){xSemaphoreTake(mx,portMAX_DELAY);} ~Guard(){xSemaphoreGiv
 rx::Inbox box; // Independent snapshot for optional USB preview.
 rx::AutoText outgoing;
 rx::Config config;
+lcdlog::State timeline; // Access under mx; display I/O always runs outside the mutex.
+uint32_t linkEpoch=0, typedInBatch=0;
+#ifdef RX_GEEK_LCD
+GeekPanel display;
+bool screenReady=false;
+lcdlog::Message screenText;
+lcdlog::Page paintedPage;
+uint32_t drawnTextRevision=0;
+void pageButton(){
+  static bool previous=true,stable=true;static uint32_t since=0;
+  bool up=digitalRead(0);auto now=millis();
+  if(previous!=up){previous=up;since=now;}
+  if(stable!=up && uint32_t(now-since)>=35){
+    stable=up;if(!up){Guard g;screenText.previous();}
+  }
+}
+lcdlog::Strip screenStrip;
+lcdlog::State painted;
+uint32_t frames=0;
+void serviceDisplay(bool force=false){
+  if(!screenReady)return;
+  const auto now=millis();
+  static uint32_t lastDraw=0;
+  if(!force && uint32_t(now-lastDraw)<160)return;
+  lcdlog::State copy;lcdlog::Page page;uint32_t revision;
+  {Guard g;
+    timeline.host(bool(USB),now);
+    if(!force && painted.revision==timeline.revision && drawnTextRevision==screenText.revision)return;
+    copy=timeline;page=screenText.visible();revision=screenText.revision;
+  }
+  bool ok=true;
+  lcdlog::paint(screenStrip,copy,page,rx_screen_font,[&](unsigned y,unsigned h,uint16_t* buf){
+    if(ok)ok=display.stripe(y,h,buf);
+  });
+  if(!ok){screenReady=false;return;}
+  paintedPage=page;drawnTextRevision=revision;painted=copy;++frames;lastDraw=now;
+}
+#endif
 char bleName[21]="CH9141ESP32-S3";
 bool needAdv=false,saveName=false,renameTail=false;
 int active=-1;
@@ -58,13 +101,16 @@ void announce(){
 class Server:public BLEServerCallbacks{
   void onConnect(BLEServer* s,esp_ble_gatts_cb_param_t* p)override{
     const int id=p->connect.conn_id;bool refuse=false;
-    {Guard g;if(active!=-1)refuse=true;else {active=id;box.clear();outgoing.reset();config.reset();renameTail=false;lastResult="READY";}}
+    {Guard g;if(active!=-1)refuse=true;else {active=id;++linkEpoch;typedInBatch=0;timeline.link(true,millis());box.clear();outgoing.reset();config.reset();renameTail=false;lastResult="READY";}}
     if(refuse)s->disconnect(id);
     else esp_ble_set_encryption(p->connect.remote_bda,ESP_BLE_SEC_ENCRYPT_MITM);
   }
   void onDisconnect(BLEServer*,esp_ble_gatts_cb_param_t* p)override{
     Guard g;if(active!=p->disconnect.conn_id)return;
-    active=-1;box.clear();outgoing.reset();config.reset();renameTail=false;needAdv=true;
+    #ifdef RX_GEEK_LCD
+    screenText.boundary();
+#endif
+    active=-1;++linkEpoch;typedInBatch=0;timeline.link(false,millis());box.clear();outgoing.reset();config.reset();renameTail=false;needAdv=true;
   }
 } serverCallbacks;
 class Data:public BLECharacteristicCallbacks{
@@ -77,8 +123,14 @@ class Data:public BLECharacteristicCallbacks{
     const uint32_t now=millis();
     if((box.used || box.overflow) && uint32_t(now-box.last)>=2200)box.clear();
     box.append(b,data.size(),now);
-    if(!USB){outgoing.reset();lastResult="USB_OFFLINE";return;}
+    timeline.receive(data.size(),now);
+#ifdef RX_GEEK_LCD
+    screenText.ingest(b,data.size(),now);
+#endif
+    if(!USB){outgoing.reset();typedInBatch=0;timeline.add(lcdlog::Kind::Dropped,now);lastResult="USB_OFFLINE";return;}
     const auto r=outgoing.push(b,data.size(),now);
+    if(r==rx::AutoText::Invalid)timeline.add(lcdlog::Kind::Invalid,now);
+    if(r==rx::AutoText::Full)timeline.add(lcdlog::Kind::Full,now);
     lastResult=r==rx::AutoText::Invalid?"INVALID_TEXT":r==rx::AutoText::Full?"QUEUE_FULL":"RECEIVED";
   }
 } dataCallbacks;
@@ -119,20 +171,50 @@ void typeUnicode(uint16_t u){
   keys.releaseRaw(0xE2);delay(30);
 }
 void emitNext(){
-  uint16_t u;uint32_t session;
+  uint16_t u;uint32_t session,link;
   {
     Guard g;
     if(!outgoing.used)return;
-    if(!USB){outgoing.reset();lastResult="USB_OFFLINE";return;}
+    if(!USB){outgoing.reset();typedInBatch=0;timeline.add(lcdlog::Kind::Dropped,millis());lastResult="USB_OFFLINE";return;}
     if(!outgoing.pop(u))return;
-    session=box.epoch;
+    session=box.epoch;link=linkEpoch;
   }
   // No BLE lock is held while HID waits for Windows. One character per loop.
   if(u<127){keys.press(uint8_t(u));delay(8);keys.releaseAll();delay(8);}
   else typeUnicode(u);
-  {Guard g;if(box.epoch==session && !outgoing.used && !outgoing.lead && !outgoing.overrun && !strcmp(lastResult,"RECEIVED"))lastResult="TYPED";}
+  {Guard g;
+    if(link==linkEpoch && USB){
+      timeline.key();++typedInBatch;
+      if(!outgoing.used && !outgoing.lead){
+        timeline.add(lcdlog::Kind::Sent,millis(),typedInBatch);typedInBatch=0;
+      }
+    }
+    if(box.epoch==session && !outgoing.used && !outgoing.lead && !outgoing.overrun && !strcmp(lastResult,"RECEIVED"))lastResult="TYPED";}
 }
 void command(const char* line){
+#ifdef RX_GEEK_LCD
+  if(!strcmp(line,"LCDPAGE")){
+    // Explicit local USB query for the glyphs in the last completed frame.
+    if(!screenReady){port.println("RX1 LCD ERROR");return;}
+    port.printf("RX1 LCDPAGE %u/%u",paintedPage.number,paintedPage.pages);
+    for(const auto& row:paintedPage.lines){
+      port.write(' ');for(unsigned i=0;i<row.length;++i)port.printf("%04X",(unsigned)row.cp[i]);
+    }
+    port.write('\n');return;
+  }
+  if(!strcmp(line,"LCD")){
+    // This snapshot was actually sent to SPI. Never return a PIN or message content.
+    if(!screenReady){port.println("RX1 LCD ERROR");return;}
+    port.printf("RX1 LCD %dx%d %lu %u %u %lu %lu",240,135,
+      (unsigned long)frames,(unsigned)painted.usb,(unsigned)painted.ble,
+      (unsigned long)painted.bytes,(unsigned long)painted.chars);
+    for(unsigned i=0;i<painted.size;++i){
+      const auto& e=painted.at(i);
+      port.printf(" %u/%lu",unsigned(e.kind),(unsigned long)e.count);
+    }
+    port.print("\n");return;
+  }
+#endif
   if(!strcmp(line,"PIN")){port.printf("RX1 PIN %06u\n",(unsigned)pairPin);return;}
   if(!strcmp(line,"STATUS")){
     unsigned rev;size_t n;bool o,connected;const char* result;{Guard g;result=lastResult;rev=box.rev;n=box.used;o=box.overflow;connected=active!=-1;}
@@ -166,10 +248,17 @@ void servicePort(){
 }
 void setup(){
   mx=xSemaphoreCreateMutex();configASSERT(mx);
+  timeline.add(lcdlog::Kind::Boot,millis());
+#ifdef RX_GEEK_LCD
+  pinMode(0,INPUT_PULLUP);
+#endif
   prefs.begin("text2blue",false);String name=prefs.getString("name",bleName);
   if(rx::validName((const uint8_t*)name.c_str(),name.length()))strlcpy(bleName,name.c_str(),sizeof bleName);
   config.setName(bleName);
   USB.productName("Text2Blue S3");port.begin();port.setTxTimeoutMs(250);keys.begin();USB.begin();
+#ifdef RX_GEEK_LCD
+  screenReady=display.init();serviceDisplay(true);
+#endif
   BLEDevice::init(bleName);BLEDevice::setMTU(23);
   pairPin=prefs.getUInt("pairpin",0);
   if(pairPin<100000 || pairPin>999999){
@@ -195,5 +284,9 @@ void loop(){
   {Guard g;restart=needAdv;needAdv=false;save=saveName;saveName=false;memcpy(name,bleName,sizeof name);}
   if(save)prefs.putString("name",name);
   if(restart)announce();
-  servicePort();emitNext();delay(2);
+  servicePort();emitNext();
+#ifdef RX_GEEK_LCD
+  pageButton();serviceDisplay();
+#endif
+  delay(2);
 }

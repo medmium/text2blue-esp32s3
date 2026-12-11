@@ -1,0 +1,66 @@
+#include "log_screen.hpp"
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include <fstream>
+#include <iterator>
+#include <cstring>
+using namespace lcdlog;
+
+int main(int argc,char** argv){
+ std::ifstream file("assets/receiver-text.fnt",std::ios::binary);
+ std::vector<uint8_t> font{std::istreambuf_iterator<char>(file),{}};
+ assert(font.size()>670000 && font.size()==2+2*le16(font.data())+95*16+(0xa000-0x4e00+le16(font.data()))*32);
+ Message m; const uint8_t first[]={0xbf},next[]={0xe7,0xc6,0xc1,0xcd,0xa8,' ','A','B','C','1','2','3'};
+ m.ingest(first,1,1);assert(!m.visible().lines[0].length);
+ m.ingest(next,sizeof next,2);
+ auto page=m.visible();
+ assert(page.lines[0].length==10 && page.lines[0].cp[0]==0x8de8 && page.lines[0].cp[2]==0x901a);
+ const uint8_t invalid[]={'Z',0x7f};assert(!m.ingest(invalid,2,3));assert(m.visible().lines[0].length==10);
+ const uint8_t nl[]={'\r','\n','a','\t','b'};m.ingest(nl,sizeof nl,4);
+ assert(m.size==2 && m.visible().lines[1].cp[1]==' ');
+ uint8_t cc='Z';m.ingest(&cc,1,2300);assert(m.size==1 && m.visible().lines[0].cp[0]=='Z');
+ m.boundary(); m.ingest(first,1,2400);m.boundary();m.ingest(&cc,1,2401);
+ assert(m.visible().lines[0].length==1 && !m.lead);
+ std::vector<uint8_t> many(28*105,'X');m.ingest(many.data(),many.size(),9000);
+ assert(m.size==96 && m.pages()==32 && m.visible().number==32);m.previous();assert(m.visible().number==31);
+ for(unsigned i=0;i<31;++i)m.previous();
+ assert(m.visible().number==32);
+ uint8_t wide[]={0xbf,0xe7}; m.ingest(wide,2,11300);
+ for(int i=0;i<42;++i)m.ingest(wide,2,11301);
+ assert(m.size==4 && m.visible().lines[2].length==1);
+ m.previous();assert(m.visible().number==1 && m.visible().lines[0].length==14);
+ assert(bitmap(font.data(),'A')!=bitmap(font.data(),0x4e2d));
+ assert(memcmp(bitmap(font.data(),0x4e2d),bitmap(font.data(),0x6587),32)!=0);
+ State s;
+ s.add(Kind::Boot,0);s.host(true,1300);s.host(true,1400);
+ s.link(true,2010);s.link(true,2050);
+ s.receive(1,3000);s.receive(12,3040);
+ assert(s.size==4 && s.at(3).kind==Kind::Packet && s.at(3).count==13);
+ for(int i=0;i<10;i++)s.key();
+ s.add(Kind::Sent,4480,10);assert(s.chars==10 && s.bytes==13);
+ assert(s.size==4 && s.at(0).kind==Kind::Online);
+ Strip b;std::vector<uint16_t> img(W*H);
+ auto render=[&](){
+   unsigned nextY=0;
+   paint(b,s,page,font.data(),[&](unsigned y,unsigned h,uint16_t* pixels){
+     assert(y==nextY && h<=MaxStrip && y+h<=H);
+     std::copy(pixels,pixels+h*W,img.begin()+W*y);nextY+=h;
+   });
+   assert(nextY==H);
+   assert(img[0]==teal && img[10*W+139]==(s.usb?teal:dim) && img[10*W+192]==(s.ble?teal:dim));
+ };
+ render();
+ if(argc==2){FILE* f=fopen(argv[1],"wb");assert(f);fprintf(f,"P6\n%u %u\n255\n",W,H);
+    for(auto c:img){fputc(((c>>11)&31)*255/31,f);fputc(((c>>5)&63)*255/63,f);fputc((c&31)*255/31,f);}fclose(f);}
+ s.receive(5,UINT32_MAX-200);s.receive(7,150);
+ assert(s.at(3).count==12);
+ s.receive(1,2550);assert(s.at(3).count==1);
+ s.host(false,2600);s.link(false,2601);s.add(Kind::Dropped,2602);
+ assert(!s.ble && !s.usb && s.at(3).kind==Kind::Dropped);
+ s.chars=s.bytes=UINT32_MAX;s.add(Kind::Packet,UINT32_MAX,UINT32_MAX);render();
+ for(auto k:{Kind::Invalid,Kind::Full,Kind::Disconnected,Kind::Offline,Kind::Dropped,Kind::Sent}){
+   s.add(k,5000,100);render();
+ }
+ puts("PASS: display history, coalescing, counters, link badges, wraparound and rendered strip bounds.");
+}

@@ -1,6 +1,6 @@
 # 跨屏通 ESP32-S3 接收器
 
-手机在「跨屏通」中发送文字后，ESP32-S3 会通过 USB 键盘将文字直接输入 Windows 当前有光标的窗口。日常发送无须按 BOOT。项目适配跨屏通 Android 版 1.8.1，使用 ESP32-S3 原生 USB 口。
+手机在「跨屏通」中发送文字后，ESP32-S3 会通过 USB 键盘将文字直接输入 Windows 当前有光标的窗口。日常发送无须按 BOOT。项目适配跨屏通 Android 版 1.8.1。默认固件适用于微雪 ESP32-S3-GEEK，支持板载屏显示正文与收发日志；另保留通用无屏 ESP32-S3 构建。
 
 ## 开始使用
 
@@ -8,6 +8,17 @@
 2. 在 Windows 桌面版 Edge 或 Chrome 中打开项目里的 [串口预览页](windows/receiver.html)（先下载到本地），选择开发板串口并点「查看本板蓝牙配对码」。口令在这块板上生成并保存在 NVS，每块板单独读取。
 3. 手机配对蓝牙设备 `CH9141ESP32-S3`，输入六位口令，再到「跨屏通」连接。若手机在 App 第一次发送时才提示配对，配对完成后重新发送一次。
 4. 在 Windows 打开记事本，把光标放在空白文档中。先发送 `ABC123` 检查连接，再按下节配置中文。之后只需在手机发送，文字会按顺序出现。输入期间请保持目标窗口在前台。
+
+## 板载屏幕
+
+手机发送后，屏幕上方直接显示收到的中文、英文、数字和标点。汉字跨蓝牙包时，收齐后才显示。正文下方显示最近两条收发事件和开机后累计的收包字节数、已发键字符数。顶部指示灯分别显示 USB 和蓝牙连接状态。
+
+- 正文每行可容纳 14 个汉字或 28 个半角字符，每屏三行，长消息自动换行并跟随到末尾。短按 BOOT 可查看上一页，翻过第一页会回到末页。翻页不会向电脑发键。两次写入间隔达到 2.2 秒时，新的有效数据开始一批正文。
+- 正文只保存在 RAM 中，最多保留最近 96 行。断开蓝牙后上一批仍留在屏上，新一批会替换它，断电会清空。配对码不会作为系统日志显示。内置字库覆盖常用汉字、英文和 GBK 标点；无字形显示为空方框标记。发送端无法用 GBK 表示的字符取决于发送端如何转换。
+- 屏幕保留原文换行。USB 键盘继续将换行和制表符转为空格，避免意外提交。USB 离线时仍可读到蓝牙正文，电脑不会在重连后补打。
+- 使用 1.14 英寸、240 × 135 的 ST7789 屏。接线依据[微雪开发板资料](https://www.waveshare.com/wiki/ESP32-S3-GEEK)。
+
+![接收正文和日志的屏幕渲染示例](docs/screen-preview.png)
 
 ## Windows 中文输入
 
@@ -24,12 +35,12 @@ reg.exe add "HKCU\Control Panel\Input Method" /v EnableHexNumpad /t REG_SZ /d 1 
 安装 PlatformIO Core，或使用 VS Code 的 PlatformIO 扩展。在包含 `platformio.ini` 的目录中执行：
 
 ```sh
-pio run -e esp32s3
+pio run -e esp32s3-geek
 pio device list
-pio run -e esp32s3 -t upload --upload-port COM5
+pio run -e esp32s3-geek -t upload --upload-port COM5
 ```
 
-将 `COM5` 换成开发板的串口。工程针对 ESP32-S3、4 MB Flash、DIO 和原生 USB OTG。上传会改写板上固件，请先备份需要保留的数据。若没有 RESET/EN 键且无法自动进入烧录模式，可拔掉 USB、按住 BOOT 插回，等两秒后松开。上传结束后，如仍停留在烧录模式，松开 BOOT 再拔插一次。此次操作仅用于烧录。
+将 `COM5` 换成开发板的串口。若是其他 ESP32-S3 开发板且不用该型号的屏幕，将环境名替换为 `esp32s3`，该环境不驱动屏幕 GPIO。工程针对 ESP32-S3、4 MB Flash、DIO 和原生 USB OTG。上传会改写板上固件，请先备份需要保留的数据。若没有 RESET/EN 键且无法自动进入烧录模式，可拔掉 USB、按住 BOOT 插回，等两秒后松开。上传结束后，如仍停留在烧录模式，松开 BOOT 再拔插一次。此次操作仅用于烧录。
 
 ## 接收行为与限制
 
@@ -45,6 +56,8 @@ pio run -e esp32s3 -t upload --upload-port COM5
 | [src/main.cpp](src/main.cpp) | 蓝牙连接、认证、USB HID 键盘和串口 |
 | [include/auto_text.hpp](include/auto_text.hpp) | 跨包 GBK 解码和自动输入队列 |
 | [include/receiver.hpp](include/receiver.hpp) | 配置、预览缓冲、字符映射 |
+| [include/message_view.hpp](include/message_view.hpp) 与 [src/geek_panel.hpp](src/geek_panel.hpp) | 正文换行、翻页及板载屏 SPI 驱动 |
+| [tools/make_text_font.py](tools/make_text_font.py) | 从 Noto Sans CJK SC 生成正文位图字库，见[字体许可](licenses/display-font.txt) |
 | [tools/MakeGbkTable.java](tools/MakeGbkTable.java) | 重新生成已随源码提交的 GBK 映射表 |
 | [tests](tests) | 协议、队列、Unicode 键盘报告及预览页测试 |
 | [docs/protocol.md](docs/protocol.md) | BLE 接口、USB 串口和实机验证范围 |
