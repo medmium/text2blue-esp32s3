@@ -19,6 +19,15 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private boolean foreground, disposed;
     private Controls controls;
+    private ChartPanel templates;
+
+    @Override public void onCreate(android.os.Bundle saved) {
+        super.onCreate(saved);
+        templates = new ChartPanel(this);
+    }
+    @Override public void onBackPressed() {
+        if (templates == null || !templates.back()) super.onBackPressed();
+    }
 
     @Override public boolean onCreateOptionsMenu(Menu menu) {
         super.onCreateOptionsMenu(menu);
@@ -42,6 +51,7 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     }
     @Override public void onDestroy() {
         disposed = true;
+        if (templates != null) templates.close();
         if (controls != null) controls.handler.removeCallbacksAndMessages(null);
         worker.shutdownNow(); super.onDestroy();
     }
