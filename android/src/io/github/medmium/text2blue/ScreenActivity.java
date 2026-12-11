@@ -25,6 +25,15 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     @Override public void onCreate(android.os.Bundle saved) {
         super.onCreate(saved);
         templates = new ChartPanel(this);
+        templates.files.restore(saved);
+    }
+    @Override public void onSaveInstanceState(android.os.Bundle state) {
+        super.onSaveInstanceState(state);
+        if (templates != null) templates.files.save(state);
+    }
+    @Override public void onActivityResult(int request, int result, android.content.Intent data) {
+        if (templates != null && templates.files.result(request, result, data)) return;
+        super.onActivityResult(request, result, data);
     }
     @Override public void onBackPressed() {
         if (templates == null || !templates.back()) super.onBackPressed();

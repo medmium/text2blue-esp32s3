@@ -26,6 +26,7 @@ def main():
         classes.mkdir()
         run("javac", "--release", "8", "-encoding", "UTF-8", "-cp", a.android_jar, "-d", classes,
             ROOT / "src/io/github/medmium/text2blue/ChartStore.java",
+            ROOT / "src/io/github/medmium/text2blue/ChartArchive.java",
             ROOT / "src/io/github/medmium/text2blue/ChartTree.java",
             ROOT / "tests/device/io/github/medmium/text2blue/ChartStoreCheck.java")
         if a.dx_jar:

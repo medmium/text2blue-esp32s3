@@ -25,6 +25,7 @@ final class ChartPanel {
     private static final int INK=0xff172d35, MUTED=0xff52666c, ACCENT=0xff11635f;
     private static final int HEADER_DP=46, NAV_DP=44, ROW_DP=48;
     final Activity host;
+    final ChartFiles files;
     final EditText chat;
     final LinearLayout shell,content,head,nav;
     final TextView indicator,contextAction,empty;
@@ -40,7 +41,7 @@ final class ChartPanel {
     List<ChartTree.Row> items=Collections.emptyList();
 
     ChartPanel(Activity host) {
-        this.host=host;chat=(EditText)host.findViewById(CHAT_INPUT);
+        this.host=host;files=new ChartFiles(this);chat=(EditText)host.findViewById(CHAT_INPUT);
         shell=column();shell.setBackgroundColor(Color.WHITE);
         composer=mountChatLayout();
         head=row();head.setPadding(dp(14),0,dp(12),0);head.setBackgroundColor(0xfff2f7f5);
@@ -53,6 +54,8 @@ final class ChartPanel {
         nav=row();nav.setPadding(dp(8),0,dp(6),0);content.addView(nav,-1,dp(NAV_DP));
         TextView root=text("全部条目",14,INK);root.setPadding(dp(6),0,0,0);
         nav.addView(root,new LinearLayout.LayoutParams(0,-2,1));
+        fileButton("导入",new View.OnClickListener(){public void onClick(View v){files.importFile();}});
+        fileButton("导出",new View.OnClickListener(){public void onClick(View v){files.exportFile();}});
         contextAction=text("＋ 条目",14,ACCENT);contextAction.setPadding(dp(8),0,dp(8),0);contextAction.setGravity(Gravity.CENTER);
         contextAction.setFocusable(true);contextAction.setContentDescription("新建顶层条目");nav.addView(contextAction,-2,-1);
         contextAction.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addAt(ChartStore.HOME);}});
@@ -119,6 +122,11 @@ final class ChartPanel {
         return composer;
     }
     int dp(float n){return Math.round(host.getResources().getDisplayMetrics().density*n);}
+    private void fileButton(String label,View.OnClickListener action){
+        TextView button=text(label,14,ACCENT);button.setGravity(Gravity.CENTER);
+        button.setFocusable(true);button.setContentDescription(label+"模板条目");
+        nav.addView(button,dp(48),-1);button.setOnClickListener(action);
+    }
     LinearLayout row(){LinearLayout v=new LinearLayout(host);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
     LinearLayout column(){LinearLayout v=new LinearLayout(host);v.setOrientation(LinearLayout.VERTICAL);return v;}
     TextView text(String s,int sp,int color){TextView t=new TextView(host);t.setText(s);t.setTextSize(sp);t.setTextColor(color);return t;}
@@ -130,7 +138,7 @@ final class ChartPanel {
         show(false);
         return true;
     }
-    void close(){if(editing!=null)editing.cancel();if(store!=null)store.close();}
+    void close(){files.close();if(editing!=null)editing.cancel();if(store!=null)store.close();}
     void show(boolean open){
         if(open){
             try {if(store==null){store=new ChartStore(host);refresh(true,-1);}}

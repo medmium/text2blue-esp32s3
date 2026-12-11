@@ -11,6 +11,7 @@
 | [ChartNameField.java](src/io/github/medmium/text2blue/ChartNameField.java) | 行内名称框的只读状态、编辑状态和输入法操作 |
 | [ChartSwipeRow.java](src/io/github/medmium/text2blue/ChartSwipeRow.java) | 区分列表纵向滚动和条目横向拖动，控制删除按钮的显示 |
 | [ChartStore.java](src/io/github/medmium/text2blue/ChartStore.java) | 兼容旧 SQLite 模板库的条目树、同级名称校验和级联删除 |
+| [ChartFiles.java](src/io/github/medmium/text2blue/ChartFiles.java) 与 [ChartArchive.java](src/io/github/medmium/text2blue/ChartArchive.java) | 按条目选择、系统文件选择器和 JSON 文件读写 |
 | [ScreenActivity.java](src/io/github/medmium/text2blue/ScreenActivity.java) | 原主界面新增的菜单、屏幕开关、亮度滑块和确认状态 |
 | [LiveScreen.java](src/io/github/medmium/text2blue/LiveScreen.java) | 合并连续操作，区分手机选中的值和板子已确认的状态 |
 | [ScreenLink.java](src/io/github/medmium/text2blue/ScreenLink.java) | 在已连接的接收器上查找屏控特征、写入设置、读回确认 |
@@ -46,10 +47,14 @@
 3. 点有正文的名称，正文直接插入待发送框的光标或选区。已展开的子项保持可见。点没有正文的名称，有子项时会展开或收起。点 **发送** 才会经蓝牙发送。
 4. **右滑露出编辑，左滑露出删除**。左右按钮同宽（76 dp），使用相同的触发距离。滑动不足会回弹。松手只显示按钮，点 **编辑** 打开正文编辑器，点 **删除** 打开确认框。点回该行或反向滑动，可以收起已露出的按钮。
 5. **长按名称**在原行改名。保存或取消正文编辑都不会往待发送框插入文字。确认删除父项会一并删除它的全部子孙。
+6. 点 **导出**，勾选一个或多个条目，再点 **保存到文件** 选择 JSON 文件的位置。勾选父项会一并勾选全部子项，可以再逐项取消。
+7. 点 **导入** 打开导出的 JSON 文件，勾选需要的条目，点 **选择导入位置**。可以选顶层或任意已有条目作为父项，最后点 **导入**。只有勾选的条目会复制，保留名称、正文和相对层级。跳过中间目录时，子项归到最近的已选祖先。单独选中的文书直接放在目标位置。同级重名自动加上「（2）」「（3）」等后缀。
+
+单个模板文件最多包含 20000 项，上限为 8 MiB。导入时先读取完整文件，确认后一次写入数据库。
 
 覆盖升级保留原有条目的 ID、名称、正文和父子关系，沿用原数据库。旧表里的类别字段仅为兼容现有文件而保留，界面和业务逻辑均不按类别区分条目。
 
-模板库只写入这台手机的应用私有 SQLite 数据库，并排除 Android 自动备份。关闭应用、重启手机和同签名覆盖升级会保留模板；卸载或清除应用数据会删除模板。内置内容仅提供空白字段，不包含患者资料或预先填写的诊断结论。
+模板库保存在这台手机的应用私有 SQLite 数据库中，并排除 Android 自动备份。导出的文件保存在用户选定的位置。关闭应用、重启手机和同签名覆盖升级会保留模板。卸载或清除应用数据会删除应用内的模板。内置内容仅提供空白字段，不包含患者资料或预先填写的诊断结论。
 
 ## 手机提示「未发现屏控服务」
 
@@ -88,15 +93,17 @@ python3 android/test_link.py
 python3 android/test_chart_store.py --serial "$ANDROID_SERIAL" --android-jar "$ANDROID_JAR" --d8 "$BUILD_TOOLS/d8"
 # 在已安装新版 APK、初始草稿为空的专用模拟器上测试真实界面
 python3 android/test_chart_ui.py --serial emulator-5554
+# 在初始模板和下载目录均未经修改的专用模拟器验证文件往返
+python3 android/test_chart_files_ui.py --serial emulator-5554
 ```
 
 ## 核对已交付的版本
 
 | 项目 | 值 |
 | --- | --- |
-| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.11`（versionCode 12） |
+| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.12`（versionCode 13） |
 | 原版 1.8.1 APK SHA-256 | `0ab5d70e6226887fc57fb33bb0eb02c4c1d23c408293725ff017de5cdd4c022a` |
-| 已交付屏控版 APK SHA-256 | `b2b074f1ecda012bd07df4c8267c1513a20cf4ada98cf753046943fb2e19f060` |
+| 已交付屏控版 APK SHA-256 | `d217e88102a55ce46ff814e802fa045ccfeb4570992f4d344b1e843faaaefa84` |
 
 重建该版本时使用了 JDK 21、Android API 23 的 android.jar 和 DX 1.16。不同的 DEX 工具、ZIP 时间戳或签名密钥都可能改变整包摘要。使用不同签名的 APK 无法覆盖已安装的屏控版。
 

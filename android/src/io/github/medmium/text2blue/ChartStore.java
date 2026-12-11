@@ -8,6 +8,8 @@ import android.database.sqlite.SQLiteConstraintException;
 import android.database.sqlite.SQLiteDatabase;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 
 /** Local, transactional template library. The file is excluded from Android Auto Backup. */
@@ -48,7 +50,7 @@ final class ChartStore {
         long d=insert(HOME,dept,""),id=insert(d,disease,"");
         insert(id,ADMISSION,ADMISSION_BODY);insert(id,FIRST,FIRST_BODY);
     }
-    private static String name(String input) {
+    static String name(String input) {
         String s=input.trim();
         if(s.isEmpty())throw new IllegalArgumentException("请填写名称");
         if(s.indexOf('\n')>=0 || s.indexOf('\r')>=0)throw new IllegalArgumentException("名称不能换行");
@@ -87,6 +89,75 @@ final class ChartStore {
         String n=name(title);get(parent);
         try { return insert(parent,n,body.trim().isEmpty()?"":body); }
         catch(SQLiteConstraintException ex){throw new IllegalArgumentException("同一级已有同名条目");}
+    }
+
+    List<ChartArchive.Item> exportItems(long[] ids) throws java.io.IOException {
+        HashSet<Long> selected = new HashSet<Long>();
+        for (long id : ids) selected.add(id);
+        List<ChartArchive.Item> result = new ArrayList<ChartArchive.Item>();
+        db.beginTransactionNonExclusive();
+        try {
+            ChartTree tree = new ChartTree();
+            tree.replace(catalog());
+            // Each original depth records how many selected ancestors survive at that level.
+            List<ChartTree.Row> rows = tree.ordered(true);
+            int[] depths = new int[rows.size() + 1];
+            long characters = 0;
+            for (ChartTree.Row row : rows) {
+                int depth = depths[row.depth];
+                if (selected.remove(row.node.id)) {
+                    String text = body(row.node.id);
+                    characters += (long)row.node.title.length() + text.length();
+                    ChartArchive.checkSize(characters);
+                    result.add(new ChartArchive.Item(depth, row.node.title, text));
+                    depth++;
+                }
+                depths[row.depth + 1] = depth;
+            }
+            if (!selected.isEmpty()) throw new IllegalArgumentException("所选条目已变更，请重新选择");
+            db.setTransactionSuccessful();
+            return result;
+        } finally { db.endTransaction(); }
+    }
+
+    long importItems(long destination, List<ChartArchive.Item> items, boolean[] selected) {
+        if (items.size() != selected.length) throw new IllegalArgumentException("条目选择无效");
+        long[] parents = new long[items.size() + 1];
+        parents[0] = destination;
+        long first = -1;
+        HashMap<String,Integer> nextSuffix = new HashMap<String,Integer>();
+        db.beginTransaction();
+        try {
+            get(destination);
+            for (int i = 0; i < items.size(); i++) {
+                ChartArchive.Item item = items.get(i);
+                long parent = parents[item.depth];
+                if (selected[i]) {
+                    String title = name(item.title);
+                    String candidate = title;
+                    if (hasName(parent, candidate)) {
+                        String key = parent + "\n" + title;
+                        Integer next = nextSuffix.get(key);
+                        int suffix = next == null ? 2 : next;
+                        do { candidate = title + "（" + suffix++ + "）"; } while (hasName(parent, candidate));
+                        nextSuffix.put(key, suffix);
+                    }
+                    parent = insert(parent, candidate, item.body);
+                    if (first == -1) first = parent;
+                }
+                parents[item.depth + 1] = parent;
+            }
+            if (first == -1) throw new IllegalArgumentException("请至少选择一个条目");
+            db.setTransactionSuccessful();
+            return first;
+        } finally { db.endTransaction(); }
+    }
+
+    private boolean hasName(long parent, String title) {
+        try (Cursor cursor = db.rawQuery("SELECT 1 FROM nodes WHERE parent=? AND title=?",
+                new String[]{String.valueOf(parent), title})) {
+            return cursor.moveToFirst();
+        }
     }
     void rename(long id,String title) {
         if(id==HOME)throw new IllegalArgumentException("不能修改根条目");

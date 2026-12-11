@@ -33,11 +33,14 @@ final class ChartTree {
         if(list!=null)for(int i=list.size()-1;i>=0;i--)stack.push(new Row(list.get(i),depth));
     }
     List<Row> visible(){
+        return ordered(false);
+    }
+    List<Row> ordered(boolean includeCollapsed){
         ArrayList<Row> result=new ArrayList<Row>();ArrayDeque<Row> stack=new ArrayDeque<Row>();
         pushChildren(stack,ChartStore.HOME,0);
         while(!stack.isEmpty()){
             Row r=stack.pop();result.add(r);
-            if(isOpen(r.node.id))pushChildren(stack,r.node.id,r.depth+1);
+            if(includeCollapsed || isOpen(r.node.id))pushChildren(stack,r.node.id,r.depth+1);
         }
         return result;
     }
