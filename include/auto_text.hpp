@@ -21,24 +21,31 @@ struct AutoText {
     size_t count=0;
     uint8_t carry=lead;
     for(size_t i=0;i<n;++i){
-      uint8_t a=data[i];uint16_t u=0;
+      uint8_t a=data[i];uint16_t u=0,encoded=a;
       if(carry){
+        encoded=(uint16_t(carry)<<8)|a;
         const uint8_t pair[]={carry,a};size_t at=0;carry=0;
         if(!next(pair,2,at,u)){lead=0;return Invalid;}
       }else if(a>=0x81 && a<=0xfe){carry=a;continue;}
       else if(a==0x80){u=0x20ac;}
       else if(a<0x80){u=a;}
       else{lead=0;return Invalid;}
-      if(u=='\r'||u=='\n'||u=='\t')u=' ';
+      if(u=='\r'||u=='\n'||u=='\t')u=encoded=' ';
       if(u<32 || (u>=0x7f && u<0xa0)){lead=0;return Invalid;}
       if(count==cap-used){overrun=true;lead=0;return Full;}
-      fifo[(head+used+count)%cap]=u;++count;
+      fifo[(head+used+count)%cap]=encoded;++count;
     }
     used+=count;lead=carry;return Accept;
   }
-  bool pop(uint16_t& u){
+  // Store the original validated code unit once. Windows CP936 entry needs the
+  // encoded bytes; Ubuntu and the optional Windows hex method need Unicode.
+  bool pop(uint16_t& u,uint16_t* source=nullptr){
     if(!used)return false;
-    u=fifo[head];head=(head+1)%cap;--used;return true;
+    const uint16_t raw=fifo[head];head=(head+1)%cap;--used;
+    if(source)*source=raw;
+    if(raw<=0xff){u=raw==0x80?0x20ac:raw;return true;}
+    const uint8_t pair[]={uint8_t(raw>>8),uint8_t(raw)};
+    size_t at=0;return next(pair,2,at,u);
   }
 };
 }

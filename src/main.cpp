@@ -48,6 +48,7 @@ rx::ModeSelection modes; // Both the button and USB management commands run on l
 rx::BootButton bootButton;
 bool modeSaved=true;
 rx::TypingDelay timing;
+bool winHex=false; // Optional legacy mode for hosts without Chinese CP936. Loop thread only.
 void serviceTiming(){
   const auto now=millis();uint8_t value;
   {Guard g;timing.apply(now);if(!timing.shouldSave(now))return;value=timing.applied;}
@@ -224,8 +225,21 @@ void hexDigit(uint8_t digit,uint8_t base){
   uint8_t k=rx::hexUsage(digit);
   keys.pressRaw(k);delay(base);keys.releaseRaw(k);delay(base);
 }
+// Chinese Windows accepts the two incoming CP936 bytes as a decimal Alt code.
+void typeGbk(uint16_t encoded,uint8_t base){
+  uint8_t digits[5],n=0;
+  do{digits[n++]=encoded%10;encoded/=10;}while(encoded);
+  // Only the CP936 euro alias is a single non-ASCII byte. Select ANSI for it.
+  if(n<5)digits[n++]=0;
+  keys.pressRaw(0xe2);delay(rx::TypingDelay::pause(base,24));
+  while(n){
+    const uint8_t d=digits[--n],k=d?uint8_t(0x58+d):0x62;
+    keys.pressRaw(k);delay(base);keys.releaseRaw(k);delay(base);
+  }
+  keys.releaseRaw(0xe2);delay(rx::TypingDelay::pause(base,30));
+}
 // Fixed text entry sequences. Always finish a character in the mode it started in.
-void typeUnicode(uint16_t u,rx::HostMode mode,uint8_t base){
+void typeUnicode(uint16_t u,uint16_t encoded,rx::HostMode mode,uint8_t base,bool legacyHex){
   if(mode==rx::HostMode::Ubuntu){
     keys.pressRaw(0xE0);keys.pressRaw(0xE1);delay(base); // Left Ctrl and Shift
     keys.pressRaw(0x18);delay(base);keys.releaseRaw(0x18);delay(rx::TypingDelay::pause(base,12)); // U
@@ -235,7 +249,8 @@ void typeUnicode(uint16_t u,rx::HostMode mode,uint8_t base){
     keys.pressRaw(0x2c);delay(base);keys.releaseRaw(0x2c);delay(rx::TypingDelay::pause(base,24));
     return;
   }
-  // Windows Alt+keypad-plus.
+  if(!legacyHex){typeGbk(encoded,base);return;}
+  // Optional Windows Alt+keypad-plus.
   // Arduino ESP32 2.x press(KEY_LEFT_ALT) changes the modifier locally
   // but passes usage 0 to pressRaw(), so no separate report is sent.
   keys.pressRaw(0xE2);delay(rx::TypingDelay::pause(base,24));
@@ -244,17 +259,17 @@ void typeUnicode(uint16_t u,rx::HostMode mode,uint8_t base){
   keys.releaseRaw(0xE2);delay(rx::TypingDelay::pause(base,30));
 }
 void emitNext(){
-  uint16_t u;uint32_t session,link;
+  uint16_t u,encoded;uint32_t session,link;
   {
     Guard g;
     if(!outgoing.used)return;
     if(!USB){outgoing.reset();typedInBatch=0;timeline.add(lcdlog::Kind::Dropped,millis());lastResult="USB_OFFLINE";return;}
-    if(!outgoing.pop(u))return;
+    if(!outgoing.pop(u,&encoded))return;
     session=box.epoch;link=linkEpoch;
   }
   // No BLE lock is held while HID waits for the host. One character per loop.
   if(u<127){keys.press(uint8_t(u));delay(8);keys.releaseAll();delay(8);}
-  else typeUnicode(u,modes.current,timing.applied);
+  else typeUnicode(u,encoded,modes.current,timing.applied,winHex);
   {Guard g;
     if(link==linkEpoch && USB){
       timeline.key();++typedInBatch;
@@ -265,6 +280,18 @@ void emitNext(){
     if(box.epoch==session && !outgoing.used && !outgoing.lead && !outgoing.overrun && !strcmp(lastResult,"RECEIVED"))lastResult="TYPED";}
 }
 void command(const char* line){
+  if(!strcmp(line,"WININPUT") || !strcmp(line,"WININPUT GBK") || !strcmp(line,"WININPUT HEX")){
+    if(line[8]){
+      bool next=!strcmp(line+9,"HEX"),busy;
+      {Guard g;busy=outgoing.used!=0 || outgoing.lead!=0;}
+      if(busy){port.println("RX1 BUSY");return;}
+      if(next!=winHex){
+        if(prefs.putUChar("win_hex",next?1:0)!=1){port.println("RX1 SAVE_ERROR");return;}
+        winHex=next;
+      }
+    }
+    port.printf("RX1 WININPUT %s\n",winHex?"HEX":"GBK");return;
+  }
   if(!strcmp(line,"TIMING")){
     Guard g;port.printf("RX1 TIMING %u %s\n",unsigned(timing.applied),(timing.flags()&4)?"SAVED":"VOLATILE");return;
   }
@@ -340,6 +367,7 @@ void setup(){
   pinMode(0,INPUT_PULLUP);
   bootButton.sample(digitalRead(0)!=LOW,millis());
   prefs.begin("text2blue",false);modes.load(prefs.getUChar("host_mode",0));
+  winHex=prefs.getUChar("win_hex",0)==1;
   timing.load(prefs.getUChar("key_delay",rx::TypingDelay::fast));
   timeline.mode=modes.current;
   String name=prefs.getString("name",bleName);

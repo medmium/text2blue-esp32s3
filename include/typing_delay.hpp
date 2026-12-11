@@ -3,7 +3,7 @@
 #include <cstdint>
 namespace rx {
 // Scale all legacy Unicode pauses from their 20 ms base. One unit is 1 ms
-// between ordinary hex-key transitions. The HID report sequence never changes.
+// between encoded digit transitions. Speed never changes the selected sequence.
 struct TypingDelay {
   static constexpr uint8_t fast=4, legacy=20, minimum=2, maximum=30;
   static bool valid(unsigned n){return n>=minimum && n<=maximum;}

@@ -19,5 +19,12 @@ int main(){
  assert(q.push(&x,1,4001)==AutoText::Full);take(x);assert(q.push(&x,1,4200)==AutoText::Full);
  for(size_t i=1;i<cap;i++){take(x);}assert(!q.pop(u));assert(q.push(&x,1,6600)==AutoText::Accept);take(x);
  uint8_t euro=0x80;q.push(&euro,1,6602);take(0x20ac);assert(!q.pop(u));
+ // Every supported pair survives split writes without normalizing the original CP936 bytes.
+ for(unsigned hi=0x81;hi<=0xfe;++hi)for(unsigned lo=0x40;lo<=0xfe;++lo){
+   uint8_t pair[]={uint8_t(hi),uint8_t(lo)};size_t at=0;uint16_t check,raw;
+   if(!next(pair,2,at,check))continue;
+   assert(q.push(pair,1,7000)==AutoText::Accept && q.push(pair+1,1,7001)==AutoText::Accept);
+   assert(q.pop(u,&raw) && u==check && raw==(hi<<8|lo));
+ }
  puts("PASS: immediate text, split GBK, control filtering, disconnect, wraparound, overflow and recovery.");
 }

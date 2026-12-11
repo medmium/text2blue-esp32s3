@@ -4,6 +4,10 @@
 <p>手机配对一次后，完整字符会自动输入到当前窗口。日常输入无需打开本页。首次配对可连接串口查看本板配对码，也可在手机发送完毕后预览最近一批原文。</p>
 <button id="connect">选择串口</button><button id="pinBtn" class="alt" disabled>查看本板蓝牙配对码</button><button id="read" disabled>读取文字</button><button class="alt" id="statusBtn" disabled>查看状态</button><button class="alt" id="closeBtn" disabled>断开串口</button>
 <p id="status" role="status" aria-live="polite">尚未连接。请选择 Text2Blue S3 对应的 COM 口。</p>
+<details><summary>Windows 中文输入方式</summary>
+<p>简体中文 Windows 11 的新版记事本选「中文 Windows」。其他系统区域的电脑可试「Unicode 十六进制」，部分应用会把 Alt 和字母当成菜单快捷键。两种方式均需开启 Num Lock。</p>
+<label for="winMethod">板上设置</label> <select id="winMethod" disabled><option value="GBK">中文 Windows（CP936）</option><option value="HEX">Unicode 十六进制（旧方式）</option></select>
+<button id="applyMethod" disabled>保存输入方式</button></details>
 <label for="preview">接收预览</label><textarea id="preview" readonly placeholder="这里会显示本次缓冲中的文字"></textarea>
 <button id="copy" disabled>复制文字</button><button class="alt" id="clearBtn" disabled>清空板上这批数据</button>
 <p><small>复制后可在目标程序手动粘贴。本页离线运行，无需账号。开发板断电或蓝牙断开时会清空缓冲，已读到本页的文字会保留。</small></p>
@@ -11,7 +15,9 @@
 'use strict';
 const el=id=>document.getElementById(id),say=s=>el('status').textContent=s;
 let port=null,reader=null,writer=null,listen=null,waiter=null,busy=false,closing=false,ticket=null;
+let methodReady=false;
 function controls(){
+  for(const id of ['winMethod','applyMethod'])el(id).disabled=!port||busy||!methodReady;
   for(const id of ['read','statusBtn','closeBtn','pinBtn'])el(id).disabled=!port||busy;
   el('connect').disabled=!!port||busy||!('serial' in navigator);
   el('clearBtn').disabled=!port||busy||ticket===null;
@@ -35,7 +41,7 @@ async function disconnect(){
   if(!port||closing)return;
   closing=true;const p=port;try{if(reader)await reader.cancel();if(listen)await listen;}catch{}
   try{if(writer)writer.releaseLock();await p.close();}catch{}
-  port=reader=writer=listen=null;ticket=null;closing=false;controls();
+  port=reader=writer=listen=null;methodReady=false;ticket=null;closing=false;controls();
 }
 async function ask(cmd){
   if(waiter||!writer)throw Error('串口未就绪');
@@ -63,6 +69,15 @@ el('connect').onclick=()=>action(async()=>{
   const p=await navigator.serial.requestPort();await p.open({baudRate:115200,bufferSize:32768});port=p;
   await p.setSignals({dataTerminalReady:true});writer=p.writable.getWriter();reader=p.readable.getReader();listen=listenPort();
   state(await ask('STATUS'));
+  const m=/^WININPUT (GBK|HEX)$/.exec(await ask('WININPUT'));
+  methodReady=!!m;if(m)el('winMethod').value=m[1];
+});
+el('applyMethod').onclick=()=>action(async()=>{
+  const method=el('winMethod').value;if(!methodReady||!['GBK','HEX'].includes(method))return;
+  const reply=await ask('WININPUT '+method);
+  if(reply==='WININPUT '+method){say('Windows 输入方式已保存。');return;}
+  say(reply==='BUSY'?'接收器仍在输入，请稍后再保存。':'接收器未保存更改。');
+  const m=/^WININPUT (GBK|HEX)$/.exec(await ask('WININPUT'));if(m)el('winMethod').value=m[1];
 });
 el('pinBtn').onclick=()=>action(async()=>{
   const m=/^PIN ([0-9]{6})$/.exec(await ask('PIN'));if(!m)throw Error('未读到配对码，请确认已刷入自动输入版');
