@@ -18,7 +18,25 @@ public class Check {
     for(byte[] invalid:new byte[][]{{0x53,1,1,0,3},{0x53,1,1,50,1},{0x53,0,1,50,3},{1,2,3}}){
       a.peer.state=invalid;try{ScreenLink.read(c);throw new AssertionError();}catch(IOException ok){}
     }
+    a.peer.drop=false;a.peer.state=new byte[]{0x53,1,0,42,3};
+    TypingDelay t=new TypingDelay();t.accept(ScreenLink.report(c),0);
+    assert t.actual==0 && !t.select(4); // old firmware
+    a.peer.state[4]=(byte)((4<<3)|7); // newly upgraded receiver
+    for(int v=2;v<=30;v++){
+      byte[] ack=TypingDelay.apply(c,v);
+      t.accept(ack,t.wanted);
+      assert t.actual==v && t.wanted==v && t.saved;
+      assert ack[2]==0 && ack[3]==42;
+    }
+    assert !t.select(31) && !t.select(1);
+    assert t.select(4);int started=t.wanted;assert t.select(10);
+    t.accept(TypingDelay.apply(c,started),started);assert t.pending() && t.wanted==10;
+    t.accept(TypingDelay.apply(c,10),10);assert !t.pending() && t.actual==10;
+    assert t.select(20);started=t.wanted;assert t.select(10); // revert in flight
+    t.accept(TypingDelay.apply(c,started),started);assert t.pending() && t.wanted==10;
+    byte[] screen=ScreenLink.apply(c,true,99);assert TypingDelay.value(screen)==20;
+    t.reset();assert !t.pending() && t.actual==0;
     LiveScreenCheck.run();
-    System.out.println("Android screen link and live synchronization tests passed");
+    System.out.println("Android screen and timing protocol, backward compatibility, and live synchronization tests passed");
   }
 }

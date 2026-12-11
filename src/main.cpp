@@ -9,6 +9,7 @@
 #include "esp_gap_ble_api.h"
 #include "auto_text.hpp"
 #include "display_log.hpp"
+#include "typing_delay.hpp"
 #ifdef RX_GEEK_LCD
 #include "geek_panel.hpp"
 #include "screen_control.hpp"
@@ -46,6 +47,13 @@ uint32_t linkEpoch=0, typedInBatch=0;
 rx::ModeSelection modes; // Both the button and USB management commands run on loop().
 rx::BootButton bootButton;
 bool modeSaved=true;
+rx::TypingDelay timing;
+void serviceTiming(){
+  const auto now=millis();uint8_t value;
+  {Guard g;timing.apply(now);if(!timing.shouldSave(now))return;value=timing.applied;}
+  bool ok=prefs.putUChar("key_delay",value)==1;
+  {Guard g;if(ok)timing.stored=value;timing.retry=!ok;timing.lastTry=now;}
+}
 #ifdef RX_GEEK_LCD
 GeekPanel display;
 bool screenReady=false,visible=false; // main loop only
@@ -188,11 +196,15 @@ class ScreenControl:public BLECharacteristicCallbacks{
   void onRead(BLECharacteristic* c,esp_ble_gatts_cb_param_t* p)override{
     uint8_t b[5];bool valid;
     {Guard g;valid=active==p->read.conn_id && p->read.offset==0;
-     applied.report(b,savedScreen && applied==desired,reportedReady);}
+     applied.report(b,savedScreen && applied==desired,reportedReady);b[4]|=timing.flags();}
     c->setValue(b,valid?5:0);
   }
   void onWrite(BLECharacteristic* c,esp_ble_gatts_cb_param_t* p)override{
     auto bytes=c->getValue();rx::Screen next;
+    uint8_t delayMs;
+    if(rx::TypingDelay::parse((const uint8_t*)bytes.data(),bytes.size(),delayMs)){
+      Guard g;if(active==p->write.conn_id)timing.wanted=delayMs;return;
+    }
     if(!rx::Screen::parse((const uint8_t*)bytes.data(),bytes.size(),next))return;
     Guard g;if(active==p->write.conn_id)desired=next;
   }
@@ -206,30 +218,30 @@ const char* snapshot(){
   memcpy(snap,box.data,box.used);snapLen=box.used;snapRev=box.rev;
   return nullptr;
 }
-void hexDigit(uint8_t digit){
+void hexDigit(uint8_t digit,uint8_t base){
   // Use the number row after keypad Plus so modern Notepad does not interpret
   // a numeric keypad sequence as a decimal Alt code.
   uint8_t k=rx::hexUsage(digit);
-  keys.pressRaw(k);delay(20);keys.releaseRaw(k);delay(20);
+  keys.pressRaw(k);delay(base);keys.releaseRaw(k);delay(base);
 }
 // Fixed text entry sequences. Always finish a character in the mode it started in.
-void typeUnicode(uint16_t u,rx::HostMode mode){
+void typeUnicode(uint16_t u,rx::HostMode mode,uint8_t base){
   if(mode==rx::HostMode::Ubuntu){
-    keys.pressRaw(0xE0);keys.pressRaw(0xE1);delay(20); // Left Ctrl and Shift
-    keys.pressRaw(0x18);delay(20);keys.releaseRaw(0x18);delay(12); // U
-    keys.releaseRaw(0xE1);keys.releaseRaw(0xE0);delay(20);
-    for(int shift=12;shift>=0;shift-=4)hexDigit((u>>shift)&15);
+    keys.pressRaw(0xE0);keys.pressRaw(0xE1);delay(base); // Left Ctrl and Shift
+    keys.pressRaw(0x18);delay(base);keys.releaseRaw(0x18);delay(rx::TypingDelay::pause(base,12)); // U
+    keys.releaseRaw(0xE1);keys.releaseRaw(0xE0);delay(base);
+    for(int shift=12;shift>=0;shift-=4)hexDigit((u>>shift)&15,base);
     // Space commits the GTK/IBus preedit without sending Enter to a prompt.
-    keys.pressRaw(0x2c);delay(20);keys.releaseRaw(0x2c);delay(24);
+    keys.pressRaw(0x2c);delay(base);keys.releaseRaw(0x2c);delay(rx::TypingDelay::pause(base,24));
     return;
   }
   // Windows Alt+keypad-plus.
   // Arduino ESP32 2.x press(KEY_LEFT_ALT) changes the modifier locally
   // but passes usage 0 to pressRaw(), so no separate report is sent.
-  keys.pressRaw(0xE2);delay(24);
-  keys.pressRaw(0x57);delay(20);keys.releaseRaw(0x57);delay(20);
-  for(int shift=12;shift>=0;shift-=4)hexDigit((u>>shift)&15);
-  keys.releaseRaw(0xE2);delay(30);
+  keys.pressRaw(0xE2);delay(rx::TypingDelay::pause(base,24));
+  keys.pressRaw(0x57);delay(base);keys.releaseRaw(0x57);delay(base);
+  for(int shift=12;shift>=0;shift-=4)hexDigit((u>>shift)&15,base);
+  keys.releaseRaw(0xE2);delay(rx::TypingDelay::pause(base,30));
 }
 void emitNext(){
   uint16_t u;uint32_t session,link;
@@ -242,7 +254,7 @@ void emitNext(){
   }
   // No BLE lock is held while HID waits for the host. One character per loop.
   if(u<127){keys.press(uint8_t(u));delay(8);keys.releaseAll();delay(8);}
-  else typeUnicode(u,modes.current);
+  else typeUnicode(u,modes.current,timing.applied);
   {Guard g;
     if(link==linkEpoch && USB){
       timeline.key();++typedInBatch;
@@ -253,6 +265,9 @@ void emitNext(){
     if(box.epoch==session && !outgoing.used && !outgoing.lead && !outgoing.overrun && !strcmp(lastResult,"RECEIVED"))lastResult="TYPED";}
 }
 void command(const char* line){
+  if(!strcmp(line,"TIMING")){
+    Guard g;port.printf("RX1 TIMING %u %s\n",unsigned(timing.applied),(timing.flags()&4)?"SAVED":"VOLATILE");return;
+  }
   if(!strcmp(line,"MODE") || !strcmp(line,"MODE UBUNTU") || !strcmp(line,"MODE WINDOWS")){
     if(line[4])modes.requested=!strcmp(line+5,"UBUNTU")?rx::HostMode::Ubuntu:rx::HostMode::Windows;
     applyMode();
@@ -325,6 +340,7 @@ void setup(){
   pinMode(0,INPUT_PULLUP);
   bootButton.sample(digitalRead(0)!=LOW,millis());
   prefs.begin("text2blue",false);modes.load(prefs.getUChar("host_mode",0));
+  timing.load(prefs.getUChar("key_delay",rx::TypingDelay::fast));
   timeline.mode=modes.current;
   String name=prefs.getString("name",bleName);
   if(rx::validName((const uint8_t*)name.c_str(),name.length()))strlcpy(bleName,name.c_str(),sizeof bleName);
@@ -365,7 +381,7 @@ void loop(){
   {Guard g;restart=needAdv;needAdv=false;save=saveName;saveName=false;memcpy(name,bleName,sizeof name);}
   if(save)prefs.putString("name",name);
   if(restart)announce();
-  servicePort();serviceButton();applyMode();emitNext();
+  servicePort();serviceButton();applyMode();serviceTiming();emitNext();
 #ifdef RX_GEEK_LCD
   applyScreen();serviceDisplay();
 #endif

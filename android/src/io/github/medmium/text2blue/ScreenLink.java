@@ -14,10 +14,14 @@ final class ScreenLink {
         return null;
     }
     private static b.a.a.a connection(){return b.a.a.a.d();}
-    static byte[] read(BluetoothGattCharacteristic c) throws Exception {
+    static byte[] report(BluetoothGattCharacteristic c) throws Exception {
         byte[] b=connection().g(c,true);
         if (b==null || b.length!=5 || b[0]!=0x53 || b[1]!=1 || b[2]<0 || b[2]>1 || b[3]<1 || b[3]>100)
             throw new IOException("无法读取屏幕状态，请重连后再试。");
+        return b;
+    }
+    static byte[] read(BluetoothGattCharacteristic c) throws Exception {
+        byte[] b=report(c);
         if ((b[4]&2)==0) throw new IOException("接收器报告屏幕未就绪。");
         return b;
     }

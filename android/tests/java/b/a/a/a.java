@@ -10,7 +10,12 @@ public class a {
     return state.clone();
   }
   public int i(BluetoothGattCharacteristic c,byte[] value,int n){
+    if(n==3 && value.length==3 && value[0]==0x54 && value[1]==1){
+      if(value[2]<2 || value[2]>30)throw new AssertionError();
+      writes++;if(drop)return 0;reads=0;pending=state.clone();
+      pending[4]=(byte)((value[2]<<3)|4|(state[4]&3));return n;
+    }
     if(n!=4||value.length!=4||value[0]!=0x53||value[1]!=1)throw new AssertionError();
-    writes++; if(drop)return 0;reads=0;pending=new byte[]{0x53,1,value[2],value[3],3};return 4;
+    writes++; if(drop)return 0;reads=0;pending=new byte[]{0x53,1,value[2],value[3],state[4]};return 4;
   }
 }

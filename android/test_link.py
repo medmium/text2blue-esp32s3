@@ -12,6 +12,7 @@ def main():
         ROOT / "stubs/com/lvgg/text2blue/MainActivity.java",
         ROOT / "src/io/github/medmium/text2blue/ScreenLink.java",
         ROOT / "src/io/github/medmium/text2blue/LiveScreen.java",
+        ROOT / "src/io/github/medmium/text2blue/TypingDelay.java",
     ]
     with TemporaryDirectory() as classes:
         run(["javac", "-encoding", "UTF-8", "-d", classes, *map(str, sources)], check=True)

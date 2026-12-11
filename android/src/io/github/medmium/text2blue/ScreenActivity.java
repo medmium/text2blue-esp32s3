@@ -15,10 +15,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
-    private static final int SCREEN_MENU = 0x6f100001;
+    private static final int SCREEN_MENU = 0x6f100001, TIMING_MENU = 0x6f100002;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private boolean foreground, disposed;
     private Controls controls;
+    private TimingDialog timing;
     private ChartPanel templates;
 
     @Override public void onCreate(android.os.Bundle saved) {
@@ -33,24 +34,33 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
         super.onCreateOptionsMenu(menu);
         if (menu.findItem(SCREEN_MENU) == null)
             menu.add(0, SCREEN_MENU, 104, "接收器屏幕").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        if (menu.findItem(TIMING_MENU) == null)
+            menu.add(0, TIMING_MENU, 105, "中文输入速度").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         return true;
     }
     @Override public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == TIMING_MENU) {
+            if (timing == null) timing = new TimingDialog(this, worker);
+            timing.open(); return true;
+        }
         if (item.getItemId() != SCREEN_MENU) return super.onOptionsItemSelected(item);
         if (controls == null) controls = new Controls();
         controls.open(); return true;
     }
     @Override public void onResume() {
         super.onResume(); foreground = true;
+        if (timing != null) timing.resume();
         if (controls != null && controls.dialog.isShowing()) controls.refresh();
     }
     @Override public void onPause() {
         foreground = false;
+        if (timing != null) timing.pause();
         if (controls != null) controls.leave();
         super.onPause();
     }
     @Override public void onDestroy() {
         disposed = true;
+        if (timing != null) timing.dispose();
         if (templates != null) templates.close();
         if (controls != null) controls.handler.removeCallbacksAndMessages(null);
         worker.shutdownNow(); super.onDestroy();
