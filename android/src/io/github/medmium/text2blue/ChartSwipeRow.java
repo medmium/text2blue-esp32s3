@@ -1,5 +1,6 @@
 package io.github.medmium.text2blue;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -7,81 +8,107 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 
-/** Horizontal reveal on a single list row. Taps and long presses belong to the foreground. */
+/** Swiping only exposes a button. Both directions share the same distance and threshold. */
 final class ChartSwipeRow extends FrameLayout {
-    interface Listener { void reveal(long id); }
-    private static final int SHOW_DELETE=0x6f110001, HIDE_DELETE=0x6f110002;
+    static final int CLOSED=0, EDIT=1, DELETE=-1;
+    interface Listener { void reveal(long id,int side); }
+    private static final int SHOW_EDIT=0x6f110003,SHOW_DELETE=0x6f110001,HIDE=0x6f110002;
     final long id;
     boolean editing;
-    private final View face,delete;
+    private final View face,edit,delete;
     private final Listener listener;
-    private final int width,slop;
-    private boolean open,drag,ignore;
+    private final int width,slop,threshold;
+    private int side;
+    private boolean dragging,vertical;
     private float startX,startY;
-    ChartSwipeRow(Context context,long id,View face,View delete,int width,boolean open,Listener listener) {
-        super(context);this.id=id;this.face=face;this.delete=delete;this.width=width;this.listener=listener;
-        slop=ViewConfiguration.get(context).getScaledTouchSlop();
+    private ValueAnimator animation;
+
+    ChartSwipeRow(Context ctx,long id,View face,View edit,View delete,int width,int side,Listener listener){
+        super(ctx);this.id=id;this.face=face;this.edit=edit;this.delete=delete;this.width=width;this.listener=listener;
+        slop=ViewConfiguration.get(ctx).getScaledTouchSlop();threshold=Math.max(slop*2,width/3);
+        addView(edit,new LayoutParams(width,-1,Gravity.LEFT));
         addView(delete,new LayoutParams(width,-1,Gravity.RIGHT));addView(face,new LayoutParams(-1,-1));
         face.setAccessibilityDelegate(new AccessibilityDelegate(){
             @Override public void onInitializeAccessibilityNodeInfo(View v,AccessibilityNodeInfo n){
-                super.onInitializeAccessibilityNodeInfo(v,n);
-                if(editing)return;
-                n.addAction(new AccessibilityNodeInfo.AccessibilityAction(ChartSwipeRow.this.open?HIDE_DELETE:SHOW_DELETE,
-                    ChartSwipeRow.this.open?"收起删除按钮":"显示删除按钮"));
+                super.onInitializeAccessibilityNodeInfo(v,n);if(editing)return;
+                if(ChartSwipeRow.this.side==CLOSED){
+                    n.addAction(new AccessibilityNodeInfo.AccessibilityAction(SHOW_EDIT,"显示编辑按钮"));
+                    n.addAction(new AccessibilityNodeInfo.AccessibilityAction(SHOW_DELETE,"显示删除按钮"));
+                }else n.addAction(new AccessibilityNodeInfo.AccessibilityAction(HIDE,"收起操作按钮"));
             }
             @Override public boolean performAccessibilityAction(View v,int action,Bundle args){
-                if(action==SHOW_DELETE || action==HIDE_DELETE){
-                    if(editing)return false;
-                    ChartSwipeRow.this.listener.reveal(action==SHOW_DELETE?ChartSwipeRow.this.id:-1);return true;
+                if(!editing && (action==SHOW_EDIT || action==SHOW_DELETE || action==HIDE)){
+                    ChartSwipeRow.this.listener.reveal(ChartSwipeRow.this.id,action==SHOW_EDIT?EDIT:action==SHOW_DELETE?DELETE:CLOSED);return true;
                 }
                 return super.performAccessibilityAction(v,action,args);
             }
         });
-        setOpen(open);
+        settle(side,false);
     }
-    void setOpen(boolean value){
-        open=value;face.setTranslationX(value?-width:0);
-        delete.setVisibility(value?VISIBLE:INVISIBLE);delete.setEnabled(value);
-        delete.setImportantForAccessibility(value?IMPORTANT_FOR_ACCESSIBILITY_YES:IMPORTANT_FOR_ACCESSIBILITY_NO);
+    private void button(View b,boolean visible,boolean usable){
+        b.setVisibility(visible?VISIBLE:INVISIBLE);b.setEnabled(usable);
+        b.setImportantForAccessibility(usable?IMPORTANT_FOR_ACCESSIBILITY_YES:IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
-    private void move(float x){
-        float offset=Math.max(-width,Math.min(0,(open?-width:0)+x-startX));
-        face.setTranslationX(offset);delete.setVisibility(offset<0?VISIBLE:INVISIBLE);
+    private void position(float x){
+        face.setTranslationX(x);
+        button(edit,x>0, !dragging && side==EDIT && x==width);
+        button(delete,x<0,!dragging && side==DELETE && x==-width);
     }
+    void settle(int next,boolean animate){
+        if(animation!=null){animation.cancel();animation=null;}
+        side=next;float target=side*width,from=face.getTranslationX();
+        if(!animate || from==target){position(target);return;}
+        animation=ValueAnimator.ofFloat(from,target);animation.setDuration(160);
+        animation.setInterpolator(new DecelerateInterpolator());
+        animation.addUpdateListener(new ValueAnimator.AnimatorUpdateListener(){public void onAnimationUpdate(ValueAnimator a){
+            position((Float)a.getAnimatedValue());
+        }});animation.start();
+    }
+    private void move(float dx){
+        // An open button can be closed without crossing into the opposite action.
+        float lo=side==EDIT?0:-width,hi=side==DELETE?0:width;
+        position(Math.max(lo,Math.min(hi,side*width+dx)));
+    }
+    @Override protected void onDetachedFromWindow(){dragging=false;settle(side,false);super.onDetachedFromWindow();}
     @Override public boolean onInterceptTouchEvent(MotionEvent e){
         if(editing)return false;
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
-                startX=e.getX();startY=e.getY();drag=false;ignore=false;
+                dragging=false;vertical=false;settle(side,false);startX=e.getX();startY=e.getY();
                 getParent().requestDisallowInterceptTouchEvent(true);break;
             case MotionEvent.ACTION_MOVE:
-                if(ignore)break;
+                if(vertical)break;
                 float dx=e.getX()-startX,dy=e.getY()-startY;
                 if(Math.abs(dy)>slop && Math.abs(dy)>=Math.abs(dx)){
-                    ignore=true;getParent().requestDisallowInterceptTouchEvent(false);break;
+                    vertical=true;getParent().requestDisallowInterceptTouchEvent(false);break;
                 }
                 if(Math.abs(dx)>slop && Math.abs(dx)>1.3f*Math.abs(dy)){
-                    drag=true;delete.setEnabled(false);move(e.getX());return true;
+                    if(side==CLOSED)listener.reveal(id,CLOSED);
+                    dragging=true;move(dx);return true;
                 }
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
-                ignore=true;getParent().requestDisallowInterceptTouchEvent(false);break;
+                vertical=true;getParent().requestDisallowInterceptTouchEvent(false);break;
         }
         return false;
     }
     @Override public boolean onTouchEvent(MotionEvent e){
-        if(!drag)return super.onTouchEvent(e);
+        if(!dragging)return super.onTouchEvent(e);
+        float dx=e.getX()-startX;
         switch(e.getActionMasked()){
-            case MotionEvent.ACTION_MOVE:move(e.getX());break;
+            case MotionEvent.ACTION_MOVE:move(dx);break;
             case MotionEvent.ACTION_UP:
-                float dx=e.getX()-startX;
-                boolean next=Math.abs(dx)>=Math.max(slop*2,width/3)?dx<0:open;
-                drag=false;listener.reveal(next?id:-1);getParent().requestDisallowInterceptTouchEvent(false);break;
+                move(dx);int next=side;
+                if(Math.abs(dx)>=threshold){
+                    int direction=dx>0?EDIT:DELETE;next=(side==CLOSED || side==direction)?direction:CLOSED;
+                }
+                dragging=false;getParent().requestDisallowInterceptTouchEvent(false);listener.reveal(id,next);break;
             case MotionEvent.ACTION_POINTER_DOWN:
             case MotionEvent.ACTION_CANCEL:
-                drag=false;setOpen(open);getParent().requestDisallowInterceptTouchEvent(false);break;
+                dragging=false;getParent().requestDisallowInterceptTouchEvent(false);settle(side,true);break;
         }
         return true;
     }

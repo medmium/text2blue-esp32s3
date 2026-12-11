@@ -12,15 +12,16 @@ import java.util.List;
 
 /** Local, transactional template library. The file is excluded from Android Auto Backup. */
 final class ChartStore {
-    static final int ROOT=0, DEPT=1, DISEASE=2, FOLDER=3, DOC=4;
+    // Existing v1 files require a kind value on INSERT. No application behavior reads it.
+    private static final int LEGACY_KIND=4;
     static final long HOME=1;
     private final SQLiteDatabase db;
     static final class Node {
         final long id,parent;
-        final int kind;
+        final boolean hasBody;
         final String title;
-        Node(long id,long parent,int kind,String title) {
-            this.id=id;this.parent=parent;this.kind=kind;this.title=title;
+        Node(long id,long parent,boolean hasBody,String title) {
+            this.id=id;this.parent=parent;this.hasBody=hasBody;this.title=title;
         }
     }
     static final String ADMISSION="入院记录", FIRST="首次病程记录";
@@ -35,7 +36,7 @@ final class ChartStore {
                 db.beginTransaction();
                 try {
                     db.execSQL("CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER REFERENCES nodes(id) ON DELETE CASCADE,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 4),title TEXT NOT NULL COLLATE NOCASE,body TEXT NOT NULL DEFAULT '',UNIQUE(parent,title))");
-                    db.execSQL("INSERT INTO nodes(id,parent,kind,title) VALUES(1,NULL,0,'全部科室')");
+                    db.execSQL("INSERT INTO nodes(id,parent,kind,title) VALUES(1,NULL,0,'全部条目')");
                     seed("呼吸内科","肺炎");seed("心血管内科","高血压");
                     db.setVersion(1);db.setTransactionSuccessful();
                 } finally {db.endTransaction();}
@@ -44,16 +45,8 @@ final class ChartStore {
     }
     void close(){db.close();}
     private void seed(String dept,String disease) {
-        long d=insert(HOME,DEPT,dept,""); disease(d,disease);
-    }
-    private long disease(long dept,String name) {
-        long id=insert(dept,DISEASE,name,"");
-        insert(id,DOC,ADMISSION,ADMISSION_BODY);
-        insert(id,DOC,FIRST,FIRST_BODY);
-        return id;
-    }
-    static String type(int kind) {
-        switch(kind){case DEPT:return "科室";case DISEASE:return "病种";case FOLDER:return "目录";case DOC:return "模板";default:return "全部科室";}
+        long d=insert(HOME,dept,""),id=insert(d,disease,"");
+        insert(id,ADMISSION,ADMISSION_BODY);insert(id,FIRST,FIRST_BODY);
     }
     private static String name(String input) {
         String s=input.trim();
@@ -61,58 +54,53 @@ final class ChartStore {
         if(s.indexOf('\n')>=0 || s.indexOf('\r')>=0)throw new IllegalArgumentException("名称不能换行");
         return s;
     }
-    private static void checkBody(String body) {
-        if(body.trim().isEmpty())throw new IllegalArgumentException("请填写模板正文");
-    }
-    private long insert(long parent,int kind,String title,String body) {
-        ContentValues v=new ContentValues();v.put("parent",parent);v.put("kind",kind);v.put("title",title);v.put("body",body);
+    private long insert(long parent,String title,String body) {
+        ContentValues v=new ContentValues();v.put("parent",parent);v.put("kind",LEGACY_KIND);v.put("title",title);v.put("body",body);
         return db.insertOrThrow("nodes",null,v);
     }
-    private static Node node(Cursor c){return new Node(c.getLong(0),c.getLong(1),c.getInt(2),c.getString(3));}
+    private static Node node(Cursor c){return new Node(c.getLong(0),c.getLong(1),c.getInt(2)!=0,c.getString(3));}
     Node get(long id) {
-        try(Cursor c=db.rawQuery("SELECT id,parent,kind,title FROM nodes WHERE id=?",new String[]{String.valueOf(id)})) {
+        try(Cursor c=db.rawQuery("SELECT id,parent,(body<>''),title FROM nodes WHERE id=?",new String[]{String.valueOf(id)})) {
             if(!c.moveToFirst())throw new IllegalArgumentException("这个条目已不存在");return node(c);
         }
     }
+    List<Node> catalog() {
+        List<Node> out=new ArrayList<Node>();
+        try(Cursor c=db.rawQuery("SELECT id,parent,(body<>''),title FROM nodes WHERE parent IS NOT NULL ORDER BY parent,id",null)) {
+            while(c.moveToNext())out.add(node(c));
+        }
+        return out;
+    }
     List<Node> children(long parent) {
         List<Node> out=new ArrayList<Node>();
-        try(Cursor c=db.rawQuery("SELECT id,parent,kind,title FROM nodes WHERE parent=? ORDER BY (kind=4),id",new String[]{String.valueOf(parent)})) {
+        try(Cursor c=db.rawQuery("SELECT id,parent,(body<>''),title FROM nodes WHERE parent=? ORDER BY id",new String[]{String.valueOf(parent)})) {
             while(c.moveToNext())out.add(node(c));
         }
         return out;
     }
     String body(long id) {
-        try(Cursor c=db.rawQuery("SELECT body FROM nodes WHERE id=? AND kind=4",new String[]{String.valueOf(id)})) {
-            if(!c.moveToFirst())throw new IllegalArgumentException("这个模板已不存在");return c.getString(0);
+        try(Cursor c=db.rawQuery("SELECT body FROM nodes WHERE id=?",new String[]{String.valueOf(id)})) {
+            if(!c.moveToFirst())throw new IllegalArgumentException("这个条目已不存在");return c.getString(0);
         }
     }
-    long add(long parent,int kind,String title,String body) {
-        String n=name(title);
-        int pk=get(parent).kind;
-        if(!((pk==ROOT && kind==DEPT)||(pk==DEPT && kind==DISEASE)||
-                ((pk==DISEASE||pk==FOLDER) && (kind==FOLDER||kind==DOC))))
-            throw new IllegalArgumentException("不能在这里添加此类条目");
-        if(kind==DOC)checkBody(body);
-        db.beginTransaction();
-        try {
-            long id=kind==DISEASE?disease(parent,n):insert(parent,kind,n,kind==DOC?body:"");
-            db.setTransactionSuccessful();return id;
-        } catch(SQLiteConstraintException ex){throw new IllegalArgumentException("当前目录已有同名条目");}
-        finally {db.endTransaction();}
+    long add(long parent,String title,String body) {
+        String n=name(title);get(parent);
+        try { return insert(parent,n,body.trim().isEmpty()?"":body); }
+        catch(SQLiteConstraintException ex){throw new IllegalArgumentException("同一级已有同名条目");}
     }
     void rename(long id,String title) {
-        Node n=get(id);
-        if(n.kind==ROOT)throw new IllegalArgumentException("不能修改根目录");
+        if(id==HOME)throw new IllegalArgumentException("不能修改根条目");
         ContentValues v=new ContentValues();v.put("title",name(title));
         try {
             if(db.update("nodes",v,"id=?",new String[]{String.valueOf(id)})!=1)
                 throw new IllegalArgumentException("这个条目已不存在");
-        } catch(SQLiteConstraintException ex){throw new IllegalArgumentException("当前目录已有同名条目");}
+        } catch(SQLiteConstraintException ex){throw new IllegalArgumentException("同一级已有同名条目");}
     }
     void updateBody(long id,String body) {
-        checkBody(body);ContentValues v=new ContentValues();v.put("body",body);
-        if(db.update("nodes",v,"id=? AND kind=4",new String[]{String.valueOf(id)})!=1)
-            throw new IllegalArgumentException("这个模板已不存在");
+        if(id==HOME)throw new IllegalArgumentException("不能修改根条目");
+        ContentValues v=new ContentValues();v.put("body",body.trim().isEmpty()?"":body);
+        if(db.update("nodes",v,"id=?",new String[]{String.valueOf(id)})!=1)
+            throw new IllegalArgumentException("这个条目已不存在");
     }
     void remove(long id) {
         if(id==HOME)throw new IllegalArgumentException("不能删除根目录");
