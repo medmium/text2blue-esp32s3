@@ -43,6 +43,46 @@ def inline(label,field,ns=None):
 def type_(word):adb('shell','input','text',word);time.sleep(.1)
 def back():adb('shell','input','keyevent','4');time.sleep(.2)
 def editor(ns):return next(n for n in ns if n['resource-id'].endswith(':id/et_message'))
+def draft_layout(ns):
+ def bounds(node):return tuple(map(int,re.findall(r'\d+',node['bounds'])))
+ def by_id(suffix):return next(n for n in ns if n['resource-id'].endswith(':id/'+suffix))
+ tree=bounds(item(ns,'病历模板目录树'))
+ page=bounds(by_id('content'));row=bounds(by_id('rl_editor'))
+ field=bounds(editor(ns));send=bounds(by_id('bt_send'))
+ assert tree[1]<tree[3]<=row[1]<row[3]==page[3],(tree,row,page)
+ for child in (field,send):
+  assert row[1]<=child[1]<child[3]<=row[3],(child,row)
+ assert field[2]<=send[0] and by_id('bt_send')['clickable']=='true'
+ return tree,row,send
+
+def check_draft_viewport():
+ # The draft has text and the tree is already open. Expand enough rows to scroll.
+ for branch in ('呼吸内科','肺炎','心血管内科','高血压'):
+  n=seek('条目：'+branch)
+  if item(n,'展开子项：'+branch):tap('展开子项：'+branch,n)
+ n=ui();tree,row,send=draft_layout(n)
+ tap(editor(n)['resource-id'],n)
+ n=ui();_,raised,button=draft_layout(n)
+ assert raised[3]<row[3] and button[3]-button[1]==send[3]-send[1]
+ for _ in range(4):pick('条目：入院记录')
+ n=ui();shorter,composer,button=draft_layout(n)
+ assert shorter[3]-shorter[1]<tree[3]-tree[1] and composer[3]==raised[3]
+ assert button[3]-button[1]==send[3]-send[1] and item(n,'收起病历模板')
+ draft=editor(n)['text'];assert draft.count('主诉：')>=4
+ tap('收起病历模板',n);collapsed=ui()
+ header=item(collapsed,'展开病历模板')
+ assert header and header['bounds']==item(n,'收起病历模板')['bounds']
+ tap('展开病历模板',collapsed);n=ui()
+ assert editor(n)['text']==draft and draft_layout(n)[1]==composer
+ # Start at the top so the next swipe must reveal a different row.
+ n=seek('条目：呼吸内科')
+ def visible(ns):return [i['content-desc'] for i in ns if i['content-desc'].startswith('条目：')]
+ assert scroll_tree(n,True)
+ after=ui();assert visible(after)!=visible(n) and editor(after)['text']==draft
+ assert draft_layout(after)==draft_layout(n)
+ back();reopened=ui()
+ assert draft_layout(reopened)[1][3]==row[3] and editor(reopened)['text']==draft
+ log('PASS keyboard, long inserted draft and tree scrolling keep the full send button above the keyboard; hiding the keyboard restores space')
 def app_start():
  adb('shell','am','start','-W','-n',pkg+'/io.github.medmium.text2blue.ScreenActivity')
  time.sleep(.7)
@@ -153,6 +193,7 @@ def run():
  n=seek('条目：Empty');gesture('条目：Empty','left',n);tap('删除：Empty');tap('删除')
  assert item(seek('条目：Named'),'条目：Named') and editor(ui())['text']=='ChildTextEdited'
  log('PASS any item accepts new children or a body, save/cancel are isolated, rename and deletion preserve other branches, restart retains data')
+ check_draft_viewport()
 if __name__=='__main__':
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('--serial',required=True)

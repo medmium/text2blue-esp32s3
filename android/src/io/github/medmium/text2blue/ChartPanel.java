@@ -20,8 +20,10 @@ import java.util.List;
 /** An inline browser between the original toolbar and chat messages. */
 final class ChartPanel {
     // Public resource IDs of the pinned base APK.
-    static final int APP_BAR=0x7f080051, CHAT_INPUT=0x7f0800ac;
+    static final int APP_BAR=0x7f080051, CHAT_INPUT=0x7f0800ac, EDITOR=0x7f08013e,
+        HISTORY=0x7f0800f0, BACKSPACE=0x7f0800b1;
     private static final int INK=0xff172d35, MUTED=0xff52666c, ACCENT=0xff11635f;
+    private static final int HEADER_DP=46, NAV_DP=44, ROW_DP=48;
     final Activity host;
     final EditText chat;
     final LinearLayout shell,content,head,nav;
@@ -29,6 +31,7 @@ final class ChartPanel {
     final ChartTree tree=new ChartTree();
     final BaseAdapter adapter;
     final ListView list;
+    final FrameLayout composer;
     ChartStore store;
     boolean expanded;
     long revealed=-1;
@@ -38,22 +41,29 @@ final class ChartPanel {
 
     ChartPanel(Activity host) {
         this.host=host;chat=(EditText)host.findViewById(CHAT_INPUT);
-        LinearLayout bar=(LinearLayout)host.findViewById(APP_BAR);
-        shell=column();shell.setBackgroundColor(Color.WHITE);bar.addView(shell,-1,-2);
+        shell=column();shell.setBackgroundColor(Color.WHITE);
+        composer=mountChatLayout();
         head=row();head.setPadding(dp(14),0,dp(12),0);head.setBackgroundColor(0xfff2f7f5);
-        head.setFocusable(true);shell.addView(head,-1,dp(46));
+        head.setFocusable(true);shell.addView(head,-1,dp(HEADER_DP));
         TextView title=text("病历模板",16,INK);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         head.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         indicator=text("",14,ACCENT);head.addView(indicator);
         head.setOnClickListener(new View.OnClickListener(){public void onClick(View v){show(!expanded);}});
         content=column();shell.addView(content,-1,-2);
-        nav=row();nav.setPadding(dp(8),0,dp(6),0);content.addView(nav,-1,dp(44));
+        nav=row();nav.setPadding(dp(8),0,dp(6),0);content.addView(nav,-1,dp(NAV_DP));
         TextView root=text("全部条目",14,INK);root.setPadding(dp(6),0,0,0);
         nav.addView(root,new LinearLayout.LayoutParams(0,-2,1));
         contextAction=text("＋ 条目",14,ACCENT);contextAction.setPadding(dp(8),0,dp(8),0);contextAction.setGravity(Gravity.CENTER);
         contextAction.setFocusable(true);contextAction.setContentDescription("新建顶层条目");nav.addView(contextAction,-2,-1);
         contextAction.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addAt(ChartStore.HOME);}});
-        list=new ListView(host);list.setContentDescription("病历模板目录树");list.setItemsCanFocus(true);list.setDividerHeight(0);content.addView(list,-1,dp(48));
+        list=new ListView(host){
+            @Override protected void onMeasure(int width,int height){
+                int desired=dp(ROW_DP)*Math.min(7,items.size());
+                int pixels=View.resolveSize(desired,height);
+                super.onMeasure(width,MeasureSpec.makeMeasureSpec(pixels,MeasureSpec.EXACTLY));
+            }
+        };
+        list.setContentDescription("病历模板目录树");list.setItemsCanFocus(true);list.setDividerHeight(0);content.addView(list,-1,-2);
         adapter=new BaseAdapter(){
             public int getCount(){return items.size();}
             public ChartTree.Row getItem(int i){return items.get(i);}
@@ -73,6 +83,41 @@ final class ChartPanel {
         View line=new View(host);line.setBackgroundColor(0xffd9e4df);shell.addView(line,-1,dp(1));
         show(false);
     }
+    private FrameLayout mountChatLayout(){
+        View bar=host.findViewById(APP_BAR), editor=host.findViewById(EDITOR);
+        View history=host.findViewById(HISTORY), backspace=host.findViewById(BACKSPACE);
+        ViewGroup root=(ViewGroup)bar.getParent();
+        FrameLayout.LayoutParams floating=new FrameLayout.LayoutParams((ViewGroup.MarginLayoutParams)backspace.getLayoutParams());
+        floating.gravity=Gravity.BOTTOM|Gravity.END;
+        root.removeView(bar);root.removeView(editor);root.removeView(history);root.removeView(backspace);
+
+        LinearLayout page=column(), body=column(), middle=column();
+        root.addView(page,-1,-1);
+        page.addView(bar,-1,-2);
+        page.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        // The composer is measured first. Only the remaining height goes to the tree and messages.
+        body.addView(middle,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout composer=new FrameLayout(host){
+            @Override protected void onMeasure(int width,int height){
+                if(MeasureSpec.getMode(height)==MeasureSpec.AT_MOST){
+                    int available=MeasureSpec.getSize(height);
+                    // Keep the toggle reachable even when a long draft fills a collapsed page.
+                    int reserved=dp(HEADER_DP)+dp(1);
+                    if(expanded)reserved+=dp(NAV_DP)+dp(ROW_DP);
+                    int desired=expanded?available/2:available;
+                    int limit=Math.min(available,Math.max(dp(60),Math.min(desired,available-reserved)));
+                    height=MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST);
+                }
+                super.onMeasure(width,height);
+            }
+        };
+        body.addView(composer,-1,-2);composer.addView(editor,-1,-2);
+        middle.addView(shell,-1,-2);
+        FrameLayout messages=new FrameLayout(host);
+        middle.addView(messages,new LinearLayout.LayoutParams(-1,0,1));
+        messages.addView(history,-1,-1);messages.addView(backspace,floating);
+        return composer;
+    }
     int dp(float n){return Math.round(host.getResources().getDisplayMetrics().density*n);}
     LinearLayout row(){LinearLayout v=new LinearLayout(host);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
     LinearLayout column(){LinearLayout v=new LinearLayout(host);v.setOrientation(LinearLayout.VERTICAL);return v;}
@@ -90,11 +135,9 @@ final class ChartPanel {
         if(open){
             try {if(store==null){store=new ChartStore(host);refresh(true,-1);}}
             catch(RuntimeException e){toast("模板库暂时无法读取");return;}
-            InputMethodManager im=(InputMethodManager)host.getSystemService(Context.INPUT_METHOD_SERVICE);
-            if(im!=null)im.hideSoftInputFromWindow(chat.getWindowToken(),0);
         }
         if(!open){if(editing!=null)editing.cancel();closeActions();}
-        expanded=open;content.setVisibility(open?View.VISIBLE:View.GONE);
+        expanded=open;content.setVisibility(open?View.VISIBLE:View.GONE);composer.requestLayout();
         indicator.setText(open?"收起  ▴":"展开  ▾");head.setContentDescription(open?"收起病历模板":"展开病历模板");
     }
     int indexOf(long id){
@@ -110,15 +153,13 @@ final class ChartPanel {
         long anchor=first>=0 && first<items.size()?items.get(first).node.id:-1;
         if(reload)tree.replace(store.catalog());
         items=tree.visible();
-        int rows=Math.max(2,Math.min(7,(host.getResources().getConfiguration().screenHeightDp-140)/96));
-        rows=Math.min(rows,items.size());
-        list.getLayoutParams().height=dp(48)*rows;
         list.setVisibility(items.isEmpty()?View.GONE:View.VISIBLE);
         empty.setText("还没有条目，点上方「＋ 条目」开始。");empty.setVisibility(items.isEmpty()?View.VISIBLE:View.GONE);
         adapter.notifyDataSetChanged();
         if(!items.isEmpty()){
             int start=indexOf(anchor);if(start<0)start=Math.max(0,Math.min(first,items.size()-1));
             int target=indexOf(showId);
+            int rows=Math.max(1,list.getHeight()/dp(ROW_DP));
             if(target>=0 && (target<start || target>=start+rows)){start=Math.max(0,target-rows+1);offset=0;}
             list.setSelectionFromTop(start,offset);
         }
@@ -163,7 +204,7 @@ final class ChartPanel {
             }});
             swipe=new ChartSwipeRow(host,node.id,face,edit,delete,dp(76),revealed==node.id?revealedSide:ChartSwipeRow.CLOSED,
                 new ChartSwipeRow.Listener(){public void reveal(long id,int side){ChartPanel.this.reveal(id,side);}});
-            swipe.setLayoutParams(new AbsListView.LayoutParams(-1,dp(48)));swipe.setTag(this);display(false);
+            swipe.setLayoutParams(new AbsListView.LayoutParams(-1,dp(ROW_DP)));swipe.setTag(this);display(false);
         }
         void toggleChildren(){
             if(!tree.hasChildren(node.id))return;
