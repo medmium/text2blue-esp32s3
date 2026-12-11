@@ -34,6 +34,7 @@ final class ChartPanel {
     long current=ChartStore.HOME;
     boolean expanded;
     long revealed=-1;
+    ItemRow editing;
     List<ChartStore.Node> items=Collections.emptyList();
 
     ChartPanel(Activity host) {
@@ -56,7 +57,7 @@ final class ChartPanel {
         contextAction=text("",14,ACCENT);contextAction.setPadding(dp(8),0,dp(8),0);contextAction.setGravity(Gravity.CENTER);
         contextAction.setFocusable(true);nav.addView(contextAction,-2,-1);
         contextAction.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addHere();}});
-        list=new ListView(host);list.setDividerHeight(0);content.addView(list,-1,dp(48));
+        list=new ListView(host);list.setItemsCanFocus(true);list.setDividerHeight(0);content.addView(list,-1,dp(48));
         empty=text("",14,MUTED);empty.setPadding(dp(16),0,dp(16),0);empty.setGravity(Gravity.CENTER_VERTICAL);
         content.addView(empty,-1,dp(50));
         View line=new View(host);line.setBackgroundColor(0xffd9e4df);shell.addView(line,-1,dp(1));
@@ -69,11 +70,12 @@ final class ChartPanel {
     void toast(String msg){Toast.makeText(host,msg,Toast.LENGTH_SHORT).show();}
     boolean back(){
         if(!expanded)return false;
+        if(editing!=null){editing.cancel();return true;}
         if(revealed!=-1){reveal(-1);return true;}
         if(current!=ChartStore.HOME)navigate(store.get(current).parent);else show(false);
         return true;
     }
-    void close(){if(store!=null)store.close();}
+    void close(){if(editing!=null)editing.cancel();if(store!=null)store.close();}
     void show(boolean open){
         if(open){
             try {if(store==null)store=new ChartStore(host);render();}
@@ -81,12 +83,13 @@ final class ChartPanel {
             InputMethodManager im=(InputMethodManager)host.getSystemService(Context.INPUT_METHOD_SERVICE);
             if(im!=null)im.hideSoftInputFromWindow(chat.getWindowToken(),0);
         }
-        if(!open)reveal(-1);
+        if(!open){if(editing!=null)editing.cancel();reveal(-1);}
         expanded=open;content.setVisibility(open?View.VISIBLE:View.GONE);
         indicator.setText(open?"收起  ▴":"展开  ▾");head.setContentDescription(open?"收起病历模板":"展开病历模板");
     }
     void navigate(long to){current=to;render();}
     void render(){
+        if(editing!=null)editing.cancel();
         revealed=-1;
         ChartStore.Node dir=store.get(current);
         up.setVisibility(current==ChartStore.HOME?View.GONE:View.VISIBLE);
@@ -110,7 +113,15 @@ final class ChartPanel {
             public int getCount(){return items.size();}
             public ChartStore.Node getItem(int i){return items.get(i);}
             public long getItemId(int i){return getItem(i).id;}
-            public View getView(int i,View convert,ViewGroup parent){return itemRow(getItem(i));}
+            public boolean hasStableIds(){return true;}
+            public View getView(int i,View convert,ViewGroup parent){
+                ChartStore.Node n=getItem(i);
+                if(editing!=null && editing.node.id==n.id)return editing.swipe;
+                if(convert!=null && convert.getTag() instanceof ItemRow){
+                    ItemRow old=(ItemRow)convert.getTag();if(old.node==n)return convert;
+                }
+                return new ItemRow(n).swipe;
+            }
         });
         list.setVisibility(items.isEmpty()?View.GONE:View.VISIBLE);
         list.getLayoutParams().height=dp(48)*Math.min(items.size(),host.getResources().getConfiguration().screenHeightDp<560?2:4);
@@ -118,31 +129,80 @@ final class ChartPanel {
         empty.setVisibility(items.isEmpty()?View.VISIBLE:View.GONE);
         empty.setText(dir.kind==ChartStore.ROOT?"还没有科室，点上方「＋ 科室」开始。":dir.kind==ChartStore.DEPT?"点「＋ 病种」创建病种及两份常用文书。":"这里还没有条目，点「＋ 新建」添加。");
     }
-    View itemRow(final ChartStore.Node node){
-        final boolean doc=node.kind==ChartStore.DOC;
-        LinearLayout open=row();open.setFocusable(true);open.setContentDescription(ChartStore.type(node.kind)+"："+node.title);
-        open.setPadding(dp(14),0,dp(14),0);open.setBackgroundColor(Color.WHITE);
-        TextView badge=text(ChartStore.type(node.kind),12,doc?0xff385284:ACCENT);
-        GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(dp(5));bg.setColor(doc?0xffe9eef9:PALE);badge.setBackground(bg);
-        badge.setPadding(dp(6),dp(3),dp(6),dp(3));open.addView(badge);
-        TextView name=text(node.title,15,INK);name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setPadding(dp(10),0,dp(6),0);open.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        if(!doc)open.addView(text("›",20,MUTED));
-        open.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
-            boolean closing=revealed==node.id;reveal(-1);if(closing)return;
-            if(doc)preview(node);else navigate(node.id);
-        }});
-        open.setOnLongClickListener(new View.OnLongClickListener(){public boolean onLongClick(View v){
-            reveal(-1);form(node,node.kind,true);return true;
-        }});
-        TextView delete=text("删除",15,Color.WHITE);delete.setGravity(Gravity.CENTER);
-        delete.setBackgroundColor(0xffa92e32);delete.setContentDescription("删除："+node.title);delete.setFocusable(true);
-        delete.setOnClickListener(new View.OnClickListener(){public void onClick(View v){reveal(-1);confirmDelete(node);}});
-        ChartSwipeRow r=new ChartSwipeRow(host,node.id,open,delete,dp(76),revealed==node.id,
-            new ChartSwipeRow.Listener(){public void reveal(long id){ChartPanel.this.reveal(id);}});
-        r.setLayoutParams(new AbsListView.LayoutParams(-1,dp(48)));return r;
+    final class ItemRow implements ChartNameField.Actions {
+        ChartStore.Node node;
+        final LinearLayout face;
+        final ChartNameField name;
+        final TextView arrow,save,cancel,delete;
+        final ChartSwipeRow swipe;
+        ItemRow(ChartStore.Node item){
+            node=item;boolean doc=node.kind==ChartStore.DOC;
+            face=row();face.setFocusable(true);
+            face.setPadding(dp(14),0,dp(6),0);face.setBackgroundColor(Color.WHITE);
+            TextView badge=text(ChartStore.type(node.kind),12,doc?0xff385284:ACCENT);
+            GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(dp(5));bg.setColor(doc?0xffe9eef9:PALE);badge.setBackground(bg);
+            badge.setPadding(dp(6),dp(3),dp(6),dp(3));face.addView(badge);
+            name=new ChartNameField(host,node.title,ChartStore.type(node.kind)+"名称",this);
+            face.addView(name,new LinearLayout.LayoutParams(0,dp(40),1));
+            arrow=text("›",20,MUTED);arrow.setPadding(0,0,dp(8),0);face.addView(arrow);
+            save=button("完成","保存名称");cancel=button("取消","取消改名");
+            save.setOnClickListener(new View.OnClickListener(){public void onClick(View v){save();}});
+            cancel.setOnClickListener(new View.OnClickListener(){public void onClick(View v){cancel();}});
+            face.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
+                if(editing==ItemRow.this)return;
+                if(editing!=null)editing.cancel();
+                boolean closing=revealed==node.id;reveal(-1);if(closing)return;
+                if(node.kind==ChartStore.DOC)preview(node);else navigate(node.id);
+            }});
+            face.setOnLongClickListener(new View.OnLongClickListener(){public boolean onLongClick(View v){begin();return true;}});
+            delete=text("删除",15,Color.WHITE);delete.setGravity(Gravity.CENTER);
+            delete.setBackgroundColor(0xffa92e32);delete.setFocusable(true);
+            delete.setOnClickListener(new View.OnClickListener(){public void onClick(View v){reveal(-1);confirmDelete(node);}});
+            swipe=new ChartSwipeRow(host,node.id,face,delete,dp(76),revealed==node.id,
+                new ChartSwipeRow.Listener(){public void reveal(long id){ChartPanel.this.reveal(id);}});
+            swipe.setLayoutParams(new AbsListView.LayoutParams(-1,dp(48)));swipe.setTag(this);display(false);
+        }
+        TextView button(String title,String desc){
+            TextView b=text(title,14,ACCENT);b.setGravity(Gravity.CENTER);b.setContentDescription(desc);
+            b.setFocusable(true);face.addView(b,dp(48),-1);return b;
+        }
+        void display(boolean active){
+            face.setContentDescription(active?null:ChartStore.type(node.kind)+"："+node.title);
+            delete.setContentDescription("删除："+node.title);
+            arrow.setVisibility(!active && node.kind!=ChartStore.DOC?View.VISIBLE:View.GONE);
+            save.setVisibility(active?View.VISIBLE:View.GONE);cancel.setVisibility(active?View.VISIBLE:View.GONE);
+            swipe.editing=active;
+        }
+        void begin(){
+            if(editing==this)return;
+            if(editing!=null)editing.cancel();
+            reveal(-1);editing=this;swipe.setHasTransientState(true);
+            display(true);name.setMode(true);name.requestFocus();name.selectAll();
+            name.post(new Runnable(){public void run(){
+                if(editing!=ItemRow.this)return;
+                InputMethodManager im=(InputMethodManager)host.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if(im!=null)im.showSoftInput(name,InputMethodManager.SHOW_IMPLICIT);
+            }});
+        }
+        public void save(){
+            if(editing!=this)return;
+            try{
+                store.rename(node.id,name.getText().toString());node=store.get(node.id);
+                for(int i=0;i<items.size();i++)if(items.get(i).id==node.id){items.set(i,node);break;}
+                finish();
+            }catch(IllegalArgumentException error){name.setError(error.getMessage());name.requestFocus();}
+            catch(RuntimeException error){toast("名称未保存，请重试");}
+        }
+        public void cancel(){if(editing==this)finish();}
+        void finish(){
+            editing=null;
+            InputMethodManager im=(InputMethodManager)host.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if(im!=null && name.getWindowToken()!=null)im.hideSoftInputFromWindow(name.getWindowToken(),0);
+            name.setMode(false);name.setText(node.title);display(false);swipe.setHasTransientState(false);
+        }
     }
     void reveal(long id){
+        if(id!=-1 && editing!=null)editing.cancel();
         revealed=id;
         for(int i=0;i<list.getChildCount();i++){
             View child=list.getChildAt(i);
@@ -150,11 +210,12 @@ final class ChartPanel {
         }
     }
     void addHere(){
+        if(editing!=null)editing.cancel();
         int k=store.get(current).kind;
-        if(k==ChartStore.ROOT || k==ChartStore.DEPT){form(null,k==ChartStore.ROOT?ChartStore.DEPT:ChartStore.DISEASE,false);return;}
+        if(k==ChartStore.ROOT || k==ChartStore.DEPT){form(null,k==ChartStore.ROOT?ChartStore.DEPT:ChartStore.DISEASE);return;}
         new AlertDialog.Builder(host).setTitle("新建条目").setItems(new String[]{"新建目录","新建模板"},
             new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int which){
-                form(null,which==0?ChartStore.FOLDER:ChartStore.DOC,false);
+                form(null,which==0?ChartStore.FOLDER:ChartStore.DOC);
             }}).setNegativeButton("取消",null).show();
     }
     void confirmDelete(final ChartStore.Node node){
@@ -165,38 +226,34 @@ final class ChartPanel {
                     try{store.remove(node.id);render();}catch(RuntimeException e){toast("未能删除，请重试");}
                 }}).show();
     }
-    void form(final ChartStore.Node original,final int kind,final boolean rename){
+    void form(final ChartStore.Node original,final int kind){
         final boolean doc=kind==ChartStore.DOC;
         LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),dp(4));fields.setFocusableInTouchMode(true);
         final EditText name=new EditText(host);name.setSingleLine();name.setHint(ChartStore.type(kind)+"名称");
-        name.setContentDescription(ChartStore.type(kind)+"名称");if(original==null || rename)fields.addView(name,-1,-2);
+        name.setContentDescription(ChartStore.type(kind)+"名称");if(original==null)fields.addView(name,-1,-2);
         final EditText body=new EditText(host);
-        if(doc && !rename){
+        if(doc){
             body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             body.setMinLines(5);body.setGravity(Gravity.TOP|Gravity.START);body.setHint("填写可重复使用的空白文书或提示语");
             body.setContentDescription("模板正文");fields.addView(body,-1,-2);
         }else if(kind==ChartStore.DISEASE && original==null){
             TextView hint=new TextView(host);hint.setText("创建后会自动添加「入院记录」和「首次病程记录」。");fields.addView(hint);
         }
-        if(original!=null){
-            if(rename){name.setText(original.title);name.setSelectAllOnFocus(true);}
-            else body.setText(store.body(original.id));
-        }
+        if(original!=null)body.setText(store.body(original.id));
         ScrollView sc=new ScrollView(host);sc.addView(fields);
         final AlertDialog d=new AlertDialog.Builder(host)
-            .setTitle((original==null?"新建":rename?"重命名":"编辑")+ChartStore.type(kind)).setView(sc)
+            .setTitle((original==null?"新建":"编辑")+ChartStore.type(kind)).setView(sc)
             .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
         d.show();
-        if(rename){name.requestFocus();name.selectAll();}
         d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener(){public void onClick(View v){
             try{
                 long id;
                 if(original==null)id=store.add(current,kind,name.getText().toString(),body.getText().toString());
-                else {id=original.id;if(rename)store.rename(id,name.getText().toString());else store.updateBody(id,body.getText().toString());}
+                else {id=original.id;store.updateBody(id,body.getText().toString());}
                 d.dismiss();
                 if(original==null && !doc)navigate(id);
                 else {render();for(int i=0;i<items.size();i++)if(items.get(i).id==id){list.setSelection(i);break;}}
-            }catch(IllegalArgumentException e){EditText field=doc && !rename && (original!=null || (name.length()>0 && body.getText().toString().trim().isEmpty()))?body:name;
+            }catch(IllegalArgumentException e){EditText field=doc && (original!=null || (name.length()>0 && body.getText().toString().trim().isEmpty()))?body:name;
                 field.setError(e.getMessage());field.requestFocus();}
             catch(RuntimeException e){toast("模板未保存，请检查本机存储空间");}
         }});
@@ -207,7 +264,7 @@ final class ChartPanel {
         text.setTextSize(16);text.setText(body);text.setLineSpacing(dp(3),1);text.setTextIsSelectable(true);
         text.setPadding(dp(22),dp(10),dp(22),dp(8));sc.addView(text);
         new AlertDialog.Builder(host).setTitle(node.title).setView(sc).setNegativeButton("取消",null)
-            .setNeutralButton("编辑",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){form(node,ChartStore.DOC,false);}})
+            .setNeutralButton("编辑",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){form(node,ChartStore.DOC);}})
             .setPositiveButton("插入聊天",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){
                 Editable draft=chat.getText();int a=chat.getSelectionStart(),b=chat.getSelectionEnd();
                 if(a<0 || b<0)a=b=draft.length();

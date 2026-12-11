@@ -26,6 +26,12 @@ def gesture(label,event,ns=None):
  x1,x2,duration={'long':(.5,.5,800),'left':(.8,.22,280),'right':(.2,.8,280)}[event]
  adb('shell','input','swipe',str(int(left+width*x1)),str(y),str(int(left+width*x2)),str(y),str(duration))
  time.sleep(.25)
+def inline(label,field,ns=None):
+ gesture(label,'long',ns);n=ui();f=item(n,field)
+ assert f and f['class']=='android.widget.EditText' and f['focused']=='true' and f['text']==label.split('：',1)[1]
+ assert item(n,'收起病历模板') and item(n,'保存名称') and item(n,'取消改名')
+ assert not item(n,'重命名'+field[:-2]) and not item(n,'模板正文')
+ return n
 def type_(word):adb('shell','input','text',word);time.sleep(.1)
 def back():adb('shell','input','keyevent','4');time.sleep(.2)
 def editor(ns):return next(n for n in ns if n['resource-id'].endswith(':id/et_message'))
@@ -53,6 +59,8 @@ def run():
  n=ui();assert editor(n)['text']=='DRAFT_',editor(n)
  tap('展开病历模板',n);tap('科室：呼吸内科');tap('病种：肺炎');n=ui()
  assert item(n,'模板：入院记录') and item(n,'模板：首次病程记录') and editor(n)['text']=='DRAFT_';savepng('chat-templates.png')
+ n=inline('模板：入院记录','模板名称',n);savepng('inline-rename.png')
+ tap('取消改名',n);n=ui();assert item(n,'模板：入院记录') and editor(n)['text']=='DRAFT_'
  tap('模板：入院记录',n);n=ui();body=findbody(n);tap('插入聊天',n);n=ui()
  assert editor(n)['text']=='DRAFT_'+body,(editor(n)['text'],body)
  assert item(n,'收起病历模板') and item(n,'肺炎') and item(n,'模板：首次病程记录')
@@ -72,7 +80,10 @@ def run():
  assert item(n,'模板：Scroll3') and not item(n,'模板：入院记录') and not any(i['content-desc'].startswith('删除：') for i in n)
  pos=item(n,'模板：Scroll3')['bounds'];tap('模板：Scroll3',n);tap('插入聊天');n=ui()
  assert item(n,'模板：Scroll3')['bounds']==pos and editor(n)['text']=='DRAFT_'+body+second+'S'
- log('PASS vertical scrolling and insertion from the bottom keep the same visible row at the same position')
+ n=inline('模板：Scroll3','模板名称',n);type_('ScrollEnd');tap('保存名称');n=ui()
+ assert item(n,'模板：ScrollEnd')['bounds']==pos and not item(n,'模板：入院记录')
+ assert editor(n)['text']=='DRAFT_'+body+second+'S'
+ log('PASS scrolling, insertion and inline rename at the bottom keep the same visible position')
  # Fresh process and root to build a user-owned example.
  adb('shell','am','force-stop',pkg);app_start();tap('展开病历模板')
  form_new('新建科室','QAdept','科室名称')
@@ -82,13 +93,19 @@ def run():
  tap('新建目录或模板');form_new('新建目录','StageB','目录名称')
  tap('新建目录或模板');tap('新建模板');tap('模板名称');type_('Notes');tap('模板正文');type_('DraftBody1');tap('保存');n=ui();assert item(n,'模板：Notes')
  assert not item(n,'管理：Notes') and not item(n,'删除：Notes')
- gesture('模板：Notes','long',n);n=ui()
- assert item(n,'重命名模板') and item(n,'模板名称') and not item(n,'模板正文')
- type_('Renamed');tap('保存');tap('模板：Renamed');n=ui()
+ assert not item(n,'模板名称') and not item(n,'保存名称')
+ inline('模板：Notes','模板名称',n);type_('Discard');n=ui()
+ assert item(n,'模板名称')['text']=='Discard'
+ tap('取消改名',n);n=ui();assert item(n,'模板：Notes') and not item(n,'模板名称')
+ inline('模板：Notes','模板名称',n);adb('shell','input','keyevent','67');tap('保存名称');n=ui()
+ assert item(n,'模板名称') and not item(n,'模板名称')['text'] and item(n,'保存名称')
+ type_('Renamed');adb('shell','input','keyevent','66');n=ui()
+ assert item(n,'模板：Renamed') and not item(n,'模板名称') and not item(n,'保存名称')
+ tap('模板：Renamed',n);n=ui()
  assert item(n,'DraftBody1');tap('编辑',n);n=ui()
  assert not item(n,'模板名称') and item(n,'模板正文')
  tap('模板正文',n);adb('shell','input','keyevent','123');type_('EDIT');tap('保存')
- log('PASS long-press renames only the template, preview editor changes only its body')
+ log('PASS inline select-all, cancel, empty-name rejection and keyboard Enter save; body and draft unaffected')
  adb('shell','am','force-stop',pkg);app_start();tap('展开病历模板')
  for label in ['科室：QAdept','病种：QAdisease','目录：StageA','目录：StageB','模板：Renamed']:tap(label)
  n=ui();assert item(n,'DraftBody1EDIT');tap('插入聊天',n);n=ui()
@@ -97,8 +114,11 @@ def run():
  gesture('模板：Renamed','left',n);tap('删除：Renamed');tap('删除');n=ui()
  assert not item(n,'模板：Renamed') and item(n,'StageB')
  for _ in range(4):tap('返回上一级目录')
- gesture('科室：QAdept','long');type_('QArenamed');tap('保存');n=ui()
+ inline('科室：QAdept','科室名称');type_('QArenamed');tap('保存名称');n=ui()
  assert item(n,'科室：QArenamed') and not item(n,'科室：QAdept')
+ inline('科室：呼吸内科','科室名称',n);type_('QArenamed');tap('保存名称');n=ui()
+ assert item(n,'科室名称')['text']=='QArenamed' and item(n,'科室：QArenamed')
+ tap('取消改名',n);n=ui();assert item(n,'科室：呼吸内科') and not item(n,'科室名称')
  gesture('科室：QArenamed','right',n);n=ui()
  assert item(n,'科室：QArenamed') and not item(n,'删除：QArenamed')
  gesture('科室：QArenamed','left',n);n=ui();assert item(n,'删除：QArenamed')

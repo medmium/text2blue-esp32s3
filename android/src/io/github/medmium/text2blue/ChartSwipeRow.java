@@ -14,6 +14,7 @@ final class ChartSwipeRow extends FrameLayout {
     interface Listener { void reveal(long id); }
     private static final int SHOW_DELETE=0x6f110001, HIDE_DELETE=0x6f110002;
     final long id;
+    boolean editing;
     private final View face,delete;
     private final Listener listener;
     private final int width,slop;
@@ -26,11 +27,13 @@ final class ChartSwipeRow extends FrameLayout {
         face.setAccessibilityDelegate(new AccessibilityDelegate(){
             @Override public void onInitializeAccessibilityNodeInfo(View v,AccessibilityNodeInfo n){
                 super.onInitializeAccessibilityNodeInfo(v,n);
+                if(editing)return;
                 n.addAction(new AccessibilityNodeInfo.AccessibilityAction(ChartSwipeRow.this.open?HIDE_DELETE:SHOW_DELETE,
                     ChartSwipeRow.this.open?"收起删除按钮":"显示删除按钮"));
             }
             @Override public boolean performAccessibilityAction(View v,int action,Bundle args){
                 if(action==SHOW_DELETE || action==HIDE_DELETE){
+                    if(editing)return false;
                     ChartSwipeRow.this.listener.reveal(action==SHOW_DELETE?ChartSwipeRow.this.id:-1);return true;
                 }
                 return super.performAccessibilityAction(v,action,args);
@@ -48,6 +51,7 @@ final class ChartSwipeRow extends FrameLayout {
         face.setTranslationX(offset);delete.setVisibility(offset<0?VISIBLE:INVISIBLE);
     }
     @Override public boolean onInterceptTouchEvent(MotionEvent e){
+        if(editing)return false;
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
                 startX=e.getX();startY=e.getY();drag=false;ignore=false;
