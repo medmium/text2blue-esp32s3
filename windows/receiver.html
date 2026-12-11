@@ -1,0 +1,87 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>跨屏通 · S3 接收器</title>
+<style>*{box-sizing:border-box}body{margin:5vh auto;padding:0 20px;max-width:790px;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:#142f36;background:#f9fbfa}h1{font-size:1.65rem;margin:.3em 0}p{margin:.5em 0 1em}label{font-weight:700}textarea{width:100%;min-height:210px;padding:14px;border:1px solid #9db4b3;border-radius:8px;color:inherit;background:white;font:inherit}button{font:inherit;background:#175d57;color:white;border:0;border-radius:6px;cursor:pointer;padding:6px 14px;margin:0 6px 8px 0}button:disabled{opacity:.45;cursor:default}button.alt{background:#e2efee;color:#193e3f}#status{min-height:2em;padding:.5em .8em;border-left:3px solid #40887e;background:#e9f2ef}small{color:#4e6869}</style>
+<small>ESP32-S3 · USB 文本接收</small><h1>接收器配对与文字预览</h1>
+<p>手机配对一次后，完整字符会自动输入到当前窗口。日常输入无需打开本页。首次配对可连接串口查看本板配对码，也可在手机发送完毕后预览最近一批原文。</p>
+<button id="connect">选择串口</button><button id="pinBtn" class="alt" disabled>查看本板蓝牙配对码</button><button id="read" disabled>读取文字</button><button class="alt" id="statusBtn" disabled>查看状态</button><button class="alt" id="closeBtn" disabled>断开串口</button>
+<p id="status" role="status" aria-live="polite">尚未连接。请选择 Text2Blue S3 对应的 COM 口。</p>
+<label for="preview">接收预览</label><textarea id="preview" readonly placeholder="这里会显示本次缓冲中的文字"></textarea>
+<button id="copy" disabled>复制文字</button><button class="alt" id="clearBtn" disabled>清空板上这批数据</button>
+<p><small>复制后可在目标程序手动粘贴。本页离线运行，无需账号。开发板断电或蓝牙断开时会清空缓冲，已读到本页的文字会保留。</small></p>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),say=s=>el('status').textContent=s;
+let port=null,reader=null,writer=null,listen=null,waiter=null,busy=false,closing=false,ticket=null;
+function controls(){
+  for(const id of ['read','statusBtn','closeBtn','pinBtn'])el(id).disabled=!port||busy;
+  el('connect').disabled=!!port||busy||!('serial' in navigator);
+  el('clearBtn').disabled=!port||busy||ticket===null;
+  el('copy').disabled=!el('preview').value;
+}
+function deliver(line){
+  if(!waiter || !line.startsWith('RX1 '))return;
+  const w=waiter;waiter=null;w.ok(line.slice(4));
+}
+async function listenPort(){
+  const decoder=new TextDecoder();let rest='';
+  try{while(true){const {value,done}=await reader.read();if(done)break;
+    rest+=decoder.decode(value,{stream:true});let pos;
+    while((pos=rest.indexOf('\n'))>=0){deliver(rest.slice(0,pos).trimEnd());rest=rest.slice(pos+1);}
+    if(rest.length>22000)throw Error('串口响应过长');
+  }}catch(err){if(!closing)say('串口中断。'+err.message);}
+  finally{reader.releaseLock();reader=null;if(waiter){waiter.fail(Error('串口已断开'));waiter=null;}
+    if(!closing) {say('串口已断开。请重新选择设备。');setTimeout(()=>disconnect().catch(()=>{}),0);}}
+}
+async function disconnect(){
+  if(!port||closing)return;
+  closing=true;const p=port;try{if(reader)await reader.cancel();if(listen)await listen;}catch{}
+  try{if(writer)writer.releaseLock();await p.close();}catch{}
+  port=reader=writer=listen=null;ticket=null;closing=false;controls();
+}
+async function ask(cmd){
+  if(waiter||!writer)throw Error('串口未就绪');
+  let timer;try{return await new Promise((ok,fail)=>{
+    waiter={ok,fail};timer=setTimeout(()=>{waiter=null;fail(Error('接收超时，请重新选择串口'));},4500);
+    writer.write(new TextEncoder().encode(cmd+'\n')).catch(fail);
+  });}finally{clearTimeout(timer);waiter=null;}
+}
+async function action(f){if(busy)return;busy=true;controls();try{await f();}catch(e){
+    say(e.message||String(e));if(port)await disconnect();
+  }finally{busy=false;controls();}}
+function state(s){
+  const m=/^STATUS (\d+) (\d+) ([01]) ([01]) (\w+)$/.exec(s);
+  if(!m)throw Error('该串口未返回接收器状态');
+  if(m[3]==='1')ticket=m[1];else if(ticket!==m[1])ticket=null;
+  say((m[4]==='1'?'手机已连接':'手机未连接')+'，缓冲 '+m[2]+' 字节。'+(m[3]==='1'?'缓冲已满，请清空后分批重发。':'键盘状态 '+m[5]+'。'));
+}
+function decodeFrame(s){
+  const m=/^DATA (\d+) (\d+) ([0-9A-F]+)$/.exec(s);
+  if(!m||+m[2]>8192||m[3].length!==Number(m[2])*2||!Number(m[2]))throw Error('收到的数据不完整，请重新读取');
+  const bytes=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));
+  return {ticket:m[1],n:m[2],text:new TextDecoder('gbk',{fatal:true}).decode(bytes).replace(/\r\n|\r/g,'\n')};
+}
+el('connect').onclick=()=>action(async()=>{
+  const p=await navigator.serial.requestPort();await p.open({baudRate:115200,bufferSize:32768});port=p;
+  await p.setSignals({dataTerminalReady:true});writer=p.writable.getWriter();reader=p.readable.getReader();listen=listenPort();
+  state(await ask('STATUS'));
+});
+el('pinBtn').onclick=()=>action(async()=>{
+  const m=/^PIN ([0-9]{6})$/.exec(await ask('PIN'));if(!m)throw Error('未读到配对码，请确认已刷入自动输入版');
+  say('本板配对码 '+m[1]+'。仅在你自己的手机系统蓝牙配对框中输入。');
+});
+el('statusBtn').onclick=()=>action(async()=>state(await ask('STATUS')));
+el('read').onclick=()=>action(async()=>{
+  const s=await ask('READ');
+  if(s==='OVERFLOW'){state(await ask('STATUS'));return;}
+  if(s==='EMPTY'||s==='BUSY'){say(s==='EMPTY'?'板上没有待取文字。':'仍在接收，请等最后一段到达后至少 2.2 秒再读。');ticket=null;return;}
+  const d=decodeFrame(s);ticket=d.ticket;el('preview').value=d.text;say('已读取 '+d.n+' 字节。确认后可复制、清空或继续读取。');
+});
+el('clearBtn').onclick=()=>action(async()=>{
+  if(ticket===null || !window.confirm('清空这批板上数据？页面上的预览将保留。'))return;
+  const s=await ask('CLEAR '+ticket);ticket=null;say(s==='CLEARED'?'板上缓冲已清空。':'手机又发来了数据，未清空。请重新读取。');
+});
+el('closeBtn').onclick=()=>action(async()=>{await disconnect();say('串口已关闭。');});
+el('copy').onclick=async()=>{try{await navigator.clipboard.writeText(el('preview').value);say('已复制，可切换到目标程序粘贴。');}
+  catch{el('preview').select();say('请按 Ctrl+C 复制选中的文字。');}};
+if(!('serial'in navigator))say('当前浏览器没有提供串口接口。请在 Windows 上用桌面版 Edge 或 Chrome 打开解压后的 HTML 文件。');
+controls();
+</script></html>

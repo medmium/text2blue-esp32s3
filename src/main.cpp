@@ -1,0 +1,199 @@
+#include <Arduino.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEAdvertising.h>
+#include <Preferences.h>
+#include <USB.h>
+#include <USBCDC.h>
+#include <USBHIDKeyboard.h>
+#include "esp_gap_ble_api.h"
+#include "auto_text.hpp"
+#include <BLESecurity.h>
+
+#ifndef CONFIG_IDF_TARGET_ESP32S3
+#error This target requires ESP32-S3 native USB OTG.
+#endif
+#if ARDUINO_USB_MODE != 0 || ARDUINO_USB_CDC_ON_BOOT != 0
+#error Use the platformio.ini TinyUSB settings.
+#endif
+namespace {
+uint32_t pairPin;
+BLESecurity security;
+class Pairing : public BLESecurityCallbacks {
+  uint32_t onPassKeyRequest() override {return pairPin;}
+  void onPassKeyNotify(uint32_t) override {}
+  bool onConfirmPIN(uint32_t) override {return false;}
+  bool onSecurityRequest() override {return true;}
+  void onAuthenticationComplete(esp_ble_auth_cmpl_t) override {}
+} pairing;
+USBCDC port;
+USBHIDKeyboard keys;
+Preferences prefs;
+BLEAdvertising* adv=nullptr;
+SemaphoreHandle_t mx;
+struct Guard { Guard(){xSemaphoreTake(mx,portMAX_DELAY);} ~Guard(){xSemaphoreGive(mx);} };
+rx::Inbox box; // Independent snapshot for optional USB preview.
+rx::AutoText outgoing;
+rx::Config config;
+char bleName[21]="CH9141ESP32-S3";
+bool needAdv=false,saveName=false,renameTail=false;
+int active=-1;
+uint8_t snap[rx::cap];
+size_t snapLen=0;
+uint32_t snapRev=0;
+const char* lastResult="READY";
+
+void announce(){
+  char name[21];{Guard g;memcpy(name,bleName,21);}
+  esp_ble_gap_set_device_name(name);
+  BLEAdvertisementData ad,resp;
+  ad.setFlags(0x06);
+  ad.setManufacturerData(std::string((const char*)rx::marker,sizeof rx::marker));
+  if(strlen(name)<=14) ad.setName(name); else ad.setShortName("CH9141S3");
+  resp.addData(std::string("\x03\x03\xf0\xff",4));
+  resp.setName(name);
+  adv->setAdvertisementData(ad);adv->setScanResponseData(resp);
+  adv->start();
+}
+class Server:public BLEServerCallbacks{
+  void onConnect(BLEServer* s,esp_ble_gatts_cb_param_t* p)override{
+    const int id=p->connect.conn_id;bool refuse=false;
+    {Guard g;if(active!=-1)refuse=true;else {active=id;box.clear();outgoing.reset();config.reset();renameTail=false;lastResult="READY";}}
+    if(refuse)s->disconnect(id);
+    else esp_ble_set_encryption(p->connect.remote_bda,ESP_BLE_SEC_ENCRYPT_MITM);
+  }
+  void onDisconnect(BLEServer*,esp_ble_gatts_cb_param_t* p)override{
+    Guard g;if(active!=p->disconnect.conn_id)return;
+    active=-1;box.clear();outgoing.reset();config.reset();renameTail=false;needAdv=true;
+  }
+} serverCallbacks;
+class Data:public BLECharacteristicCallbacks{
+  void onWrite(BLECharacteristic* ch,esp_ble_gatts_cb_param_t* p)override{
+    std::string data=ch->getValue();const uint8_t* b=(const uint8_t*)data.data();
+    Guard g;if(active!=p->write.conn_id)return;
+    if(renameTail && data.size()==2 && b[0]==0x31 && b[1]==0x08){renameTail=false;return;}
+    renameTail=false;
+    if(data.empty())return;
+    const uint32_t now=millis();
+    if((box.used || box.overflow) && uint32_t(now-box.last)>=2200)box.clear();
+    box.append(b,data.size(),now);
+    if(!USB){outgoing.reset();lastResult="USB_OFFLINE";return;}
+    const auto r=outgoing.push(b,data.size(),now);
+    lastResult=r==rx::AutoText::Invalid?"INVALID_TEXT":r==rx::AutoText::Full?"QUEUE_FULL":"RECEIVED";
+  }
+} dataCallbacks;
+class Settings:public BLECharacteristicCallbacks{
+  void onRead(BLECharacteristic* c,esp_ble_gatts_cb_param_t* p)override{
+    uint8_t buf[20]{};size_t n=0;
+    {Guard g;if(active==p->read.conn_id && p->read.offset==0)n=config.read(buf);}
+    c->setValue(buf,n);
+  }
+  void onWrite(BLECharacteristic* c,esp_ble_gatts_cb_param_t* p)override{
+    auto data=c->getValue();Guard g;if(active!=p->write.conn_id)return;
+    if(config.write((const uint8_t*)data.data(),data.size())==rx::Config::Committed){
+      memcpy(bleName,config.newName,sizeof bleName);saveName=true;renameTail=true;
+    }
+  }
+} configCallbacks;
+const char* snapshot(){
+  Guard g;
+  if(box.overflow)return "OVERFLOW";
+  if(!box.used)return "EMPTY";
+  if(box.busy(millis()))return "BUSY";
+  memcpy(snap,box.data,box.used);snapLen=box.used;snapRev=box.rev;
+  return nullptr;
+}
+void hexDigit(uint8_t digit){
+  // Use the number row after keypad Plus so modern Notepad does not interpret
+  // a numeric keypad sequence as a decimal Alt code.
+  uint8_t k=rx::hexUsage(digit);
+  keys.pressRaw(k);delay(20);keys.releaseRaw(k);delay(20);
+}
+// Windows Alt+keypad-plus Unicode input. Digit reports are computed only from text.
+void typeUnicode(uint16_t u){
+  // Arduino ESP32 2.x press(KEY_LEFT_ALT) changes the modifier locally
+  // but passes usage 0 to pressRaw(), so no separate report is sent.
+  keys.pressRaw(0xE2);delay(24);
+  keys.pressRaw(0x57);delay(20);keys.releaseRaw(0x57);delay(20);
+  for(int shift=12;shift>=0;shift-=4)hexDigit((u>>shift)&15);
+  keys.releaseRaw(0xE2);delay(30);
+}
+void emitNext(){
+  uint16_t u;uint32_t session;
+  {
+    Guard g;
+    if(!outgoing.used)return;
+    if(!USB){outgoing.reset();lastResult="USB_OFFLINE";return;}
+    if(!outgoing.pop(u))return;
+    session=box.epoch;
+  }
+  // No BLE lock is held while HID waits for Windows. One character per loop.
+  if(u<127){keys.press(uint8_t(u));delay(8);keys.releaseAll();delay(8);}
+  else typeUnicode(u);
+  {Guard g;if(box.epoch==session && !outgoing.used && !outgoing.lead && !outgoing.overrun && !strcmp(lastResult,"RECEIVED"))lastResult="TYPED";}
+}
+void command(const char* line){
+  if(!strcmp(line,"PIN")){port.printf("RX1 PIN %06u\n",(unsigned)pairPin);return;}
+  if(!strcmp(line,"STATUS")){
+    unsigned rev;size_t n;bool o,connected;const char* result;{Guard g;result=lastResult;rev=box.rev;n=box.used;o=box.overflow;connected=active!=-1;}
+    port.printf("RX1 STATUS %u %u %u %u %s\n",rev,(unsigned)n,o,connected,result);return;
+  }
+  if(!strcmp(line,"READ")){
+    const char* err=snapshot();if(err){port.printf("RX1 %s\n",err);return;}
+    port.printf("RX1 DATA %u %u ",(unsigned)snapRev,(unsigned)snapLen);
+    constexpr char h[]="0123456789ABCDEF";char chunk[128];
+    for(size_t i=0;i<snapLen;){
+      size_t n=std::min(size_t(64),snapLen-i);
+      for(size_t j=0;j<n;j++){uint8_t v=snap[i+j];chunk[2*j]=h[v>>4];chunk[2*j+1]=h[v&15];}
+      if(port.write((const uint8_t*)chunk,2*n)!=2*n){port.print("\n");return;}i+=n;
+    }port.print("\n");return;
+  }
+  if(!strncmp(line,"CLEAR ",6)){
+    char* end=nullptr;const char* start=line+6;unsigned long ver=strtoul(start,&end,10);
+    bool ok=false;{Guard g;if(end!=start && *end==0 && box.rev==ver){box.clear();ok=true;}}
+    port.println(ok?"RX1 CLEARED":"RX1 CHANGED");return;
+  }
+  port.println("RX1 BAD_COMMAND");
+}
+void servicePort(){
+  static char line[48];static size_t n=0;static bool reject=false;
+  for(int limit=0;limit<96 && port.available();limit++){
+    int b=port.read();if(b<0)break;
+    if(b=='\n'){if(!reject){line[n]=0;command(line);}n=0;reject=false;}
+    else if(b!='\r'){if(b<32||b>126||n==sizeof(line)-1)reject=true;else if(!reject)line[n++]=(char)b;}
+  }
+}
+}
+void setup(){
+  mx=xSemaphoreCreateMutex();configASSERT(mx);
+  prefs.begin("text2blue",false);String name=prefs.getString("name",bleName);
+  if(rx::validName((const uint8_t*)name.c_str(),name.length()))strlcpy(bleName,name.c_str(),sizeof bleName);
+  config.setName(bleName);
+  USB.productName("Text2Blue S3");port.begin();port.setTxTimeoutMs(250);keys.begin();USB.begin();
+  BLEDevice::init(bleName);BLEDevice::setMTU(23);
+  pairPin=prefs.getUInt("pairpin",0);
+  if(pairPin<100000 || pairPin>999999){
+    pairPin=100000u+esp_random()%900000u;prefs.putUInt("pairpin",pairPin);
+  }
+  security.setStaticPIN(pairPin);
+  security.setAuthenticationMode(ESP_LE_AUTH_REQ_SC_MITM_BOND);
+  security.setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+  uint8_t only=ESP_BLE_ONLY_ACCEPT_SPECIFIED_AUTH_ENABLE;
+  esp_ble_gap_set_security_param(ESP_BLE_SM_ONLY_ACCEPT_SPECIFIED_SEC_AUTH,&only,sizeof only);
+  BLEDevice::setSecurityCallbacks(&pairing);
+  auto s=BLEDevice::createServer();s->setCallbacks(&serverCallbacks);
+  auto svc=s->createService(BLEUUID((uint16_t)0xfff0));
+  auto data=svc->createCharacteristic(BLEUUID((uint16_t)0xfff2),BLECharacteristic::PROPERTY_WRITE|BLECharacteristic::PROPERTY_WRITE_NR);
+  auto cfg=svc->createCharacteristic(BLEUUID((uint16_t)0xfff3),BLECharacteristic::PROPERTY_READ|BLECharacteristic::PROPERTY_WRITE);
+  data->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
+  cfg->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);
+  data->setCallbacks(&dataCallbacks);cfg->setCallbacks(&configCallbacks);svc->start();
+  adv=BLEDevice::getAdvertising();announce();
+}
+void loop(){
+  bool restart,save;char name[21];
+  {Guard g;restart=needAdv;needAdv=false;save=saveName;saveName=false;memcpy(name,bleName,sizeof name);}
+  if(save)prefs.putString("name",name);
+  if(restart)announce();
+  servicePort();emitNext();delay(2);
+}
