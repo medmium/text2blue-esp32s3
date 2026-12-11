@@ -18,6 +18,7 @@ public class Check {
     for(byte[] invalid:new byte[][]{{0x53,1,1,0,3},{0x53,1,1,50,1},{0x53,0,1,50,3},{1,2,3}}){
       a.peer.state=invalid;try{ScreenLink.read(c);throw new AssertionError();}catch(IOException ok){}
     }
-    System.out.println("Android screen link tests passed");
+    LiveScreenCheck.run();
+    System.out.println("Android screen link and live synchronization tests passed");
   }
 }
