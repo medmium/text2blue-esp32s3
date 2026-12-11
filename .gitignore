@@ -19,3 +19,10 @@ __pycache__/
 .env
 .env.*
 *配对码*.txt
+
+# Local Android signing material
+*.p12
+*.jks
+*.keystore
+*.pass
+*.idsig

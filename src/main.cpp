@@ -11,6 +11,7 @@
 #include "display_log.hpp"
 #ifdef RX_GEEK_LCD
 #include "geek_panel.hpp"
+#include "screen_control.hpp"
 #include "log_screen.hpp"
 #endif
 #include <BLESecurity.h>
@@ -47,7 +48,9 @@ rx::BootButton bootButton;
 bool modeSaved=true;
 #ifdef RX_GEEK_LCD
 GeekPanel display;
-bool screenReady=false;
+bool screenReady=false,visible=false; // main loop only
+rx::Screen desired,applied;
+bool savedScreen=true,reportedReady=false; // BLE snapshots under mx
 lcdlog::Message screenText;
 lcdlog::Page paintedPage;
 uint32_t drawnTextRevision=0;
@@ -55,7 +58,7 @@ lcdlog::Strip screenStrip;
 lcdlog::State painted;
 uint32_t frames=0;
 void serviceDisplay(bool force=false){
-  if(!screenReady)return;
+  if(!screenReady || (!visible && !force))return;
   const auto now=millis();
   static uint32_t lastDraw=0;
   if(!force && uint32_t(now-lastDraw)<160)return;
@@ -69,8 +72,29 @@ void serviceDisplay(bool force=false){
   lcdlog::paint(screenStrip,copy,page,rx_screen_font,[&](unsigned y,unsigned h,uint16_t* buf){
     if(ok)ok=display.stripe(y,h,buf);
   });
-  if(!ok){screenReady=false;return;}
+  if(!ok){display.brightness(0);screenReady=false;Guard g;reportedReady=false;return;}
   paintedPage=page;drawnTextRevision=revision;painted=copy;++frames;lastDraw=now;
+}
+void applyScreen(bool first=false){
+  rx::Screen next,current;bool saved;
+  {Guard g;next=desired;current=applied;saved=savedScreen;}
+  static uint32_t lastAttempt=0;
+  if(!first && next==current && (saved || millis()-lastAttempt<5000))return;
+  if(screenReady){
+    if(next.on && !visible){
+      serviceDisplay(true);
+      if(screenReady)screenReady=display.power(true);
+      visible=screenReady;
+    }else if(!next.on && visible){
+      display.brightness(0);screenReady=display.power(false);visible=false;
+    }
+    display.brightness(screenReady?next.duty():0);
+  }
+  // Defaults are reproducible without an NVS entry. Store subsequent changes atomically.
+  if(!first && (next!=current || !saved)){
+    lastAttempt=millis();saved=prefs.putUShort("screen",next.packed())==2;
+  }
+  {Guard g;applied=next;savedScreen=saved;reportedReady=screenReady;}
 }
 #endif
 void applyMode(){
@@ -159,6 +183,21 @@ class Settings:public BLECharacteristicCallbacks{
     }
   }
 } configCallbacks;
+#ifdef RX_GEEK_LCD
+class ScreenControl:public BLECharacteristicCallbacks{
+  void onRead(BLECharacteristic* c,esp_ble_gatts_cb_param_t* p)override{
+    uint8_t b[5];bool valid;
+    {Guard g;valid=active==p->read.conn_id && p->read.offset==0;
+     applied.report(b,savedScreen && applied==desired,reportedReady);}
+    c->setValue(b,valid?5:0);
+  }
+  void onWrite(BLECharacteristic* c,esp_ble_gatts_cb_param_t* p)override{
+    auto bytes=c->getValue();rx::Screen next;
+    if(!rx::Screen::parse((const uint8_t*)bytes.data(),bytes.size(),next))return;
+    Guard g;if(active==p->write.conn_id)desired=next;
+  }
+} screenControl;
+#endif
 const char* snapshot(){
   Guard g;
   if(box.overflow)return "OVERFLOW";
@@ -222,6 +261,11 @@ void command(const char* line){
     return;
   }
 #ifdef RX_GEEK_LCD
+  if(!strcmp(line,"SCREEN")){
+    port.printf("RX1 SCREEN %s %u %lu %s %s %lu\n",visible?"ON":"OFF",unsigned(applied.percent),
+      (unsigned long)display.actualDuty(),savedScreen?"SAVED":"VOLATILE",screenReady?"READY":"ERROR",(unsigned long)frames);return;
+  }
+  if((!strcmp(line,"LCDPAGE") || !strcmp(line,"LCD")) && screenReady && !visible){port.println("RX1 LCD OFF");return;}
   if(!strcmp(line,"LCDPAGE")){
     // Explicit local USB query for the glyphs in the last completed frame.
     if(!screenReady){port.println("RX1 LCD ERROR");return;}
@@ -287,7 +331,8 @@ void setup(){
   config.setName(bleName);
   USB.productName("Text2Blue S3");port.begin();port.setTxTimeoutMs(250);keys.begin();USB.begin();
 #ifdef RX_GEEK_LCD
-  screenReady=display.init();serviceDisplay(true);
+  desired=applied=rx::Screen::unpack(prefs.getUShort("screen",0));
+  screenReady=display.init();applyScreen(true);
 #endif
   BLEDevice::init(bleName);BLEDevice::setMTU(23);
   pairPin=prefs.getUInt("pairpin",0);
@@ -306,7 +351,13 @@ void setup(){
   auto cfg=svc->createCharacteristic(BLEUUID((uint16_t)0xfff3),BLECharacteristic::PROPERTY_READ|BLECharacteristic::PROPERTY_WRITE);
   data->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
   cfg->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);
-  data->setCallbacks(&dataCallbacks);cfg->setCallbacks(&configCallbacks);svc->start();
+  data->setCallbacks(&dataCallbacks);cfg->setCallbacks(&configCallbacks);
+#ifdef RX_GEEK_LCD
+  auto screen=svc->createCharacteristic(BLEUUID("db6494f1-1a9d-4d42-a9f7-98b173dd5261"),BLECharacteristic::PROPERTY_READ|BLECharacteristic::PROPERTY_WRITE);
+  screen->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);
+  screen->setCallbacks(&screenControl);
+#endif
+  svc->start();
   adv=BLEDevice::getAdvertising();announce();
 }
 void loop(){
@@ -316,7 +367,7 @@ void loop(){
   if(restart)announce();
   servicePort();serviceButton();applyMode();emitNext();
 #ifdef RX_GEEK_LCD
-  serviceDisplay();
+  applyScreen();serviceDisplay();
 #endif
   delay(2);
 }

@@ -21,6 +21,8 @@ class GeekPanel {
  public:
   bool init(){
     pinMode(light,OUTPUT);digitalWrite(light,LOW);
+    if(!ledcSetup(0,5000,10))return false;
+    ledcWrite(0,0);ledcAttachPin(light,0);
     pinMode(dc,OUTPUT);pinMode(rst,OUTPUT);
     digitalWrite(rst,HIGH);delay(10);digitalWrite(rst,LOW);delay(20);digitalWrite(rst,HIGH);delay(120);
     spi_bus_config_t bus{};
@@ -38,9 +40,12 @@ class GeekPanel {
        !cmd(0xb2,{12,12,0,0x33,0x33}) || !cmd(0xb7,{0x35}) ||
        !cmd(0xbb,{0x19}) || !cmd(0xc0,{0x2c}) || !cmd(0xc2,{1}) ||
        !cmd(0xc3,{0x12}) || !cmd(0xc4,{0x20}) || !cmd(0xc6,{0x0f}) ||
-       !cmd(0xd0,{0xa4,0xa1}) || !cmd(0x21) || !cmd(0x13) || !cmd(0x29))return false;
-    delay(80);digitalWrite(light,HIGH);return true;
+       !cmd(0xd0,{0xa4,0xa1}) || !cmd(0x21) || !cmd(0x13) || !cmd(0x28))return false;
+    return true;
   }
+  bool power(bool on){return cmd(on?0x29:0x28);}
+  void brightness(uint16_t duty){ledcWrite(0,duty);}
+  uint32_t actualDuty(){return ledcRead(0);}
   bool stripe(unsigned y,unsigned h,uint16_t* pixels){
     unsigned top=y+53,bot=top+h-1; // ST7789 landscape RAM window is offset (40,53).
     if(!cmd(0x2a,{0,40,1,23}) || !cmd(0x2b,{uint8_t(top>>8),uint8_t(top),uint8_t(bot>>8),uint8_t(bot)}) ||
