@@ -19,7 +19,8 @@ public final class ChartStoreCheck {
         long x=db.add(a,ChartStore.DISEASE,"病种甲",""),y=db.add(a,ChartStore.DISEASE,"病种乙","");
         check(db.children(x).size()==2 && db.children(y).size()==2);
         long d1=child(db,x,ChartStore.ADMISSION),d2=child(db,y,ChartStore.ADMISSION);
-        db.edit(d1,"专用入院记录","第一段\n第二段");
+        db.rename(d1,"专用入院记录");check(db.body(d1).equals(ChartStore.ADMISSION_BODY));
+        db.updateBody(d1,"第一段\n第二段");check(db.get(d1).title.equals("专用入院记录"));
         check(db.body(d2).equals(ChartStore.ADMISSION_BODY));
         check(db.body(child(db,x,ChartStore.FIRST)).equals(ChartStore.FIRST_BODY));
         long dir=x;
@@ -29,7 +30,7 @@ public final class ChartStoreCheck {
         try{db.add(a,ChartStore.DISEASE," 病种甲 ","");throw new AssertionError();}catch(IllegalArgumentException ok){}
         try{db.add(dir,ChartStore.DOC,"空正文","  ");throw new AssertionError();}catch(IllegalArgumentException ok){}
         try{db.add(doc,ChartStore.FOLDER,"无效","");throw new AssertionError();}catch(IllegalArgumentException ok){}
-        try{db.edit(x,"病种乙","");throw new AssertionError();}catch(IllegalArgumentException ok){}
+        try{db.rename(x,"病种乙");throw new AssertionError();}catch(IllegalArgumentException ok){}
         check(db.children(a).size()==2);
         db.close();db=new ChartStore(ctx);
         check(db.body(doc).equals(body) && db.body(d1).equals("第一段\n第二段"));

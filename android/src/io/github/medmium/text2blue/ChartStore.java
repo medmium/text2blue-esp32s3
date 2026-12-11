@@ -100,15 +100,19 @@ final class ChartStore {
         } catch(SQLiteConstraintException ex){throw new IllegalArgumentException("当前目录已有同名条目");}
         finally {db.endTransaction();}
     }
-    void edit(long id,String title,String body) {
+    void rename(long id,String title) {
         Node n=get(id);
         if(n.kind==ROOT)throw new IllegalArgumentException("不能修改根目录");
         ContentValues v=new ContentValues();v.put("title",name(title));
-        if(n.kind==DOC){checkBody(body);v.put("body",body);}
         try {
             if(db.update("nodes",v,"id=?",new String[]{String.valueOf(id)})!=1)
                 throw new IllegalArgumentException("这个条目已不存在");
         } catch(SQLiteConstraintException ex){throw new IllegalArgumentException("当前目录已有同名条目");}
+    }
+    void updateBody(long id,String body) {
+        checkBody(body);ContentValues v=new ContentValues();v.put("body",body);
+        if(db.update("nodes",v,"id=? AND kind=4",new String[]{String.valueOf(id)})!=1)
+            throw new IllegalArgumentException("这个模板已不存在");
     }
     void remove(long id) {
         if(id==HOME)throw new IllegalArgumentException("不能删除根目录");
