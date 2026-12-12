@@ -43,6 +43,8 @@
 
 点聊天页的 **病历模板** 展开。每一行都是同一种条目，可以同时拥有名称、正文和任意层级的子条目。正文可以留空。「科室」「病种」「入院记录」都可以作为普通名称使用。
 
+在待发送框点 **发送**，电脑会保留手工输入、粘贴和模板正文中的换行，包括开头、末尾和连续的空行。粘贴或插入模板时，Windows CRLF 会转换为 Android 的一个换行。此功能需搭配支持正文换行的接收器固件。
+
 待发送框和发送按钮固定在聊天页底部。打开键盘或插入多行正文时，目录会随剩余空间缩短。上下滑动目录可浏览其他条目，长草稿也可以在输入框内滚动。
 
 1. 顶部 **＋ 条目** 新建顶层条目。点任意行右侧的 **＋** 可以添加子条目，有正文的行也可以继续往下添加。新建条目时不会自动生成子项。
@@ -106,9 +108,9 @@ python3 android/test_chart_files_ui.py --serial emulator-5554
 
 | 项目 | 值 |
 | --- | --- |
-| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.13`（versionCode 14） |
+| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.15`（versionCode 16） |
 | 原版 1.8.1 APK SHA-256 | `0ab5d70e6226887fc57fb33bb0eb02c4c1d23c408293725ff017de5cdd4c022a` |
-| 已交付屏控版 APK SHA-256 | `e70ea9747aceae8eecde123bb7f8cacbc646ec21da2f3e9ef8e54ff455604aef` |
+| 已交付屏控版 APK SHA-256 | `6e8fced09b3500590b0c4f5465833756c8dde446fbfa7a40299b7baa248002bf` |
 
 重建该版本时使用了 JDK 21、Android API 23 的 android.jar 和 DX 1.16。不同的 DEX 工具、ZIP 时间戳或签名密钥都可能改变整包摘要。使用不同签名的 APK 无法覆盖已安装的屏控版。
 

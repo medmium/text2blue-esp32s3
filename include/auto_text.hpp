@@ -10,16 +10,17 @@ struct AutoText {
   size_t head=0, used=0;
   uint8_t lead=0;
   uint32_t last=0;
-  bool overrun=false;
-  void reset(){head=used=0;lead=0;overrun=false;}
+  bool overrun=false, afterCR=false;
+  void reset(){head=used=0;lead=0;overrun=false;afterCR=false;}
   Result push(const uint8_t* data,size_t n,uint32_t now){
     if(!n)return Accept;
     const bool newBurst=uint32_t(now-last)>=2200;
-    if(newBurst){lead=0;overrun=false;}
+    if(newBurst){lead=0;overrun=false;afterCR=false;}
     last=now;
     if(overrun)return Full;
     size_t count=0;
     uint8_t carry=lead;
+    bool previousCR=afterCR;
     for(size_t i=0;i<n;++i){
       uint8_t a=data[i];uint16_t u=0,encoded=a;
       if(carry){
@@ -30,12 +31,17 @@ struct AutoText {
       else if(a==0x80){u=0x20ac;}
       else if(a<0x80){u=a;}
       else{lead=0;return Invalid;}
-      if(u=='\r'||u=='\n'||u=='\t')u=encoded=' ';
-      if(u<32 || (u>=0x7f && u<0xa0)){lead=0;return Invalid;}
+      const bool pairedLF=previousCR && u=='\n';
+      previousCR=(u=='\r');
+      if(pairedLF)continue;
+      // USBHIDKeyboard maps LF to the main Enter key (usage 0x28).
+      if(u=='\r')u=encoded='\n';
+      if(u=='\t')u=encoded=' ';
+      if((u<32 && u!='\n') || (u>=0x7f && u<0xa0)){lead=0;return Invalid;}
       if(count==cap-used){overrun=true;lead=0;return Full;}
       fifo[(head+used+count)%cap]=encoded;++count;
     }
-    used+=count;lead=carry;return Accept;
+    used+=count;lead=carry;afterCR=previousCR;return Accept;
   }
   // Store the original validated code unit once. Windows CP936 entry needs the
   // encoded bytes; Ubuntu and the optional Windows hex method need Unicode.

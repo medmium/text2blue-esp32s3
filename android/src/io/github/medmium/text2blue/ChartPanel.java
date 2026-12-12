@@ -6,7 +6,11 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextUtils;
 import android.view.WindowManager;
 import android.view.Gravity;
 import android.view.View;
@@ -14,6 +18,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 
 /** An inline browser between the original toolbar and chat messages. */
@@ -42,6 +47,7 @@ final class ChartPanel {
 
     ChartPanel(Activity host) {
         this.host=host;ui=new ChatAppearance(host);files=new ChartFiles(this);chat=(EditText)host.findViewById(CHAT_INPUT);
+        normalizeDraftLineEndings(chat);
         shell=column();shell.setBackground(ui.surface(ui.paper,ui.line,16));shell.setClipToOutline(true);
         shell.setPadding(dp(1),dp(1),dp(1),dp(1));
         composer=mountChatLayout();
@@ -91,6 +97,26 @@ final class ChartPanel {
         content.addView(empty,-1,dp(50));
         ui.toolbar();
         show(false);
+    }
+    // The base sender changes every LF to CR. Normalize pasted and imported
+    // Windows line endings before that conversion makes CRLF indistinguishable from a blank line.
+    private static void normalizeDraftLineEndings(EditText draft) {
+        InputFilter[] original=draft.getFilters();
+        InputFilter[] filters=Arrays.copyOf(original,original.length+1);
+        filters[original.length]=new InputFilter() {
+            public CharSequence filter(CharSequence src,int start,int end,Spanned dest,int from,int to) {
+                if(TextUtils.indexOf(src,'\r',start,end)<0)return null;
+                SpannableStringBuilder result=new SpannableStringBuilder(src,start,end);
+                for(int i=end-1;i>=start;i--){
+                    if(src.charAt(i)!='\r')continue;
+                    int offset=i-start;
+                    if(i+1<end && src.charAt(i+1)=='\n')result.delete(offset,offset+1);
+                    else result.replace(offset,offset+1,"\n");
+                }
+                return result;
+            }
+        };
+        draft.setFilters(filters);
     }
     private FrameLayout mountChatLayout(){
         View bar=host.findViewById(APP_BAR), editor=host.findViewById(EDITOR);

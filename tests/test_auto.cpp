@@ -8,7 +8,20 @@ int main(){
  uint8_t a[]={'A',0xd6},b[]={0xd0,0xce},c[]={0xc4,'\r','\t','\n','B'};
  assert(q.push(a,sizeof a,10)==AutoText::Accept);take('A');assert(!q.pop(u));
  assert(q.push(b,sizeof b,1510)==AutoText::Accept);take(0x4e2d);assert(!q.pop(u));
- assert(q.push(c,sizeof c,1600)==AutoText::Accept);take(0x6587);take(' ');take(' ');take(' ');take('B');assert(!q.pop(u));
+ assert(q.push(c,sizeof c,1600)==AutoText::Accept);take(0x6587);take('\n');take(' ');take('\n');take('B');assert(!q.pop(u));
+ // Leading and trailing breaks, Android CR, Windows CRLF, and repeated blank lines.
+ const uint8_t multi[]={'\r','A','\r','\r',0xd6,0xd0,'\r','\n','\r','\n','\n'};
+ for(size_t split=0;split<=sizeof multi;split++){
+   q.reset();assert(q.push(multi,split,1610)==AutoText::Accept);
+   assert(q.push(multi+split,sizeof multi-split,1611)==AutoText::Accept);
+   for(uint16_t expected:std::vector<uint16_t>{'\n','A','\n','\n',0x4e2d,'\n','\n','\n'})take(expected);
+   assert(!q.pop(u));
+ }
+ uint8_t cr='\r',lf='\n',invalid[]={'A',27};
+ q.push(&cr,1,1620);take(lf);assert(q.push(invalid,2,1621)==AutoText::Invalid);
+ q.push(&lf,1,1622);assert(!q.pop(u)); // Rejected packets cannot change CRLF state.
+ q.push(&cr,1,1623);take(lf);q.reset();q.push(&lf,1,1624);take(lf);
+ q.push(&cr,1,1625);take(lf);q.push(&lf,1,3825);take(lf);
  uint8_t bad[]={'Z',27},badTrail[]={0x81,0x7f};
  assert(q.push(bad,2,1700)==AutoText::Invalid && !q.pop(u));
  assert(q.push(badTrail,2,1701)==AutoText::Invalid && !q.pop(u));
