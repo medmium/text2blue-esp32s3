@@ -69,7 +69,7 @@ final class ChartDrag implements Runnable {
             }
         };
         ClipData data=new ClipData("模板条目",new String[]{"application/vnd.text2blue.template"},new ClipData.Item(""));
-        if(item.face.startDrag(data,shadow,this,0))return true;
+        if(item.handle.startDrag(data,shadow,this,0))return true;
         finish();return false;
     }
     private ChartTree.Row row(int index){return panel.items.get(index);}
@@ -87,12 +87,7 @@ final class ChartDrag implements Runnable {
                 clearTarget();break;
             case DragEvent.ACTION_DROP:
                 update(e.getX(),e.getY());
-                if(!moved){
-                    final ChartPanel.ItemRow item=source;
-                    panel.list.post(new Runnable(){public void run(){if(item.swipe.isShown())item.begin();}});
-                    return true;
-                }
-                return anchor>=0 && drop(row(anchor).node.id,placement);
+                return moved && anchor>=0 && drop(row(anchor).node.id,placement);
             case DragEvent.ACTION_DRAG_ENDED:finish();break;
         }
         return true;

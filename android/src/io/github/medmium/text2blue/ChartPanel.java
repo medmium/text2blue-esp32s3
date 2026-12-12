@@ -222,7 +222,7 @@ final class ChartPanel {
         final ChartStore.Node node;
         final LinearLayout face,titleLine;
         final ChartNameField name;
-        final ImageView arrow;
+        final ImageView arrow,handle;
         final TextView bodyMark,add,save,cancel,delete;
         final ChartSwipeRow swipe;
         ItemRow(ChartTree.Row entry){
@@ -245,6 +245,13 @@ final class ChartPanel {
             bodyMark=text("≡",16,ui.accent);
             bodyMark.setSingleLine();bodyMark.setContentDescription("有正文");
             titleLine.addView(bodyMark,-2,-2);
+            handle=new ImageView(host);handle.setScaleType(ImageView.ScaleType.CENTER);
+            handle.setImageDrawable(ui.icon(DeskIcon.Shape.GRIP,20,ui.muted));
+            handle.setBackground(ui.touch(ui.paper,0,6));handle.setFocusable(true);
+            handle.setContentDescription("拖动排序："+node.title);face.addView(handle,dp(48),-1);
+            handle.setOnLongClickListener(new View.OnLongClickListener(){public boolean onLongClick(View v){
+                return drag.start(ItemRow.this);
+            }});
             add=button("＋","");add.setTextSize(20);
             add.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addAt(node.id);}});
             save=button("完成","保存名称");cancel=button("取消","取消改名");
@@ -256,7 +263,9 @@ final class ChartPanel {
                 boolean closing=revealed==node.id;closeActions();if(closing)return;
                 if(node.hasBody)insertBody(node);else if(tree.hasChildren(node.id))toggleChildren();else toast("本条目暂无正文，可右滑后点「编辑」，或点＋添加子条目");
             }});
-            face.setOnLongClickListener(new View.OnLongClickListener(){public boolean onLongClick(View v){return drag.start(ItemRow.this);}});
+            face.setOnLongClickListener(new View.OnLongClickListener(){public boolean onLongClick(View v){
+                begin();return true;
+            }});
             delete=text("删除",15,Color.WHITE);delete.setGravity(Gravity.CENTER);
             delete.setBackgroundColor(0xffa92e32);delete.setFocusable(true);
             delete.setOnClickListener(new View.OnClickListener(){public void onClick(View v){closeActions();confirmDelete(node);}});
@@ -282,6 +291,7 @@ final class ChartPanel {
         void display(boolean active){
             face.setContentDescription(active?null:"条目："+node.title);
             bodyMark.setVisibility(node.hasBody && !active?View.VISIBLE:View.GONE);
+            handle.setVisibility(active?View.GONE:View.VISIBLE);
             FrameLayout.LayoutParams titleSize=(FrameLayout.LayoutParams)titleLine.getLayoutParams();
             titleSize.width=active?ViewGroup.LayoutParams.MATCH_PARENT:ViewGroup.LayoutParams.WRAP_CONTENT;
             titleLine.setLayoutParams(titleSize);

@@ -17,7 +17,7 @@ def point(node, fraction=.5):
 
 def drag(source, target=None, fraction=.5, dx=0, zone=None, hold=.15):
     nodes = t.ui()
-    start = point(t.item(nodes, '条目：'+source))
+    start = point(t.item(nodes, '拖动排序：'+source))
     if zone=='outside':
         end_node=t.editor(nodes)
     elif zone=='root':
@@ -25,8 +25,10 @@ def drag(source, target=None, fraction=.5, dx=0, zone=None, hold=.15):
     elif zone=='edge':
         end_node=t.item(nodes,'病历模板目录树')
     else:
-        end_node=t.item(nodes,'条目：'+target)
+        end_node=t.item(nodes,'拖动排序：'+target)
     x, y = point(end_node, fraction)
+    if zone=='edge':
+        x=start[0]
     density = int(re.findall(r'(?:Physical|Override) density: (\d+)', t.adb('shell','wm','density').decode())[-1])/160
     end = (x+round(dx*density), y)
     # One continuous pointer stream, with the long press before its first move.
@@ -40,12 +42,38 @@ def drag(source, target=None, fraction=.5, dx=0, zone=None, hold=.15):
     time.sleep(.4)
 
 
+def check_rename_gesture(source, other):
+    nodes=t.ui()
+    # A real press over the title glyphs, just to the right of the expand button.
+    left,top,right,bottom=map(int,re.findall(r'\d+',t.item(nodes,'展开子项：'+source)['bounds']))
+    x=right+(right-left)//2
+    y=(top+bottom)//2
+    end_y=point(t.item(nodes,'条目：'+other))[1]
+    def touch(action,cy):
+        t.adb('shell','input','motionevent',action,str(x),str(cy))
+    touch('DOWN',y)
+    try:
+        time.sleep(.85)
+        field=t.item(t.ui(),'条目名称')
+        assert field and field['focused']=='true' and field['text']==source
+        touch('MOVE',end_y)
+    finally:
+        touch('UP',end_y)
+    assert t.item(t.ui(),'保存名称')
+    t.tap('取消改名')
+    assert item_rows()==[source,other]
+    drag(source,source)  # Holding the grip still and releasing leaves editing closed.
+    assert not t.item(t.ui(),'条目名称') and item_rows()==[source,other]
+
+
 def run():
     t.app_start();t.tap('展开病历模板')
     a,b='呼吸内科','心血管内科'
     assert item_rows()==[a,b]
     field=t.editor(t.ui())
     t.tap(field['resource-id']);t.type_('KEEP');t.back()
+    check_rename_gesture(a,b)
+    print('PASS title enters rename before release, finger movement leaves order intact, holding the grip still leaves editing closed',flush=True)
     drag(b,a,.12)
     assert item_rows()==[b,a],item_rows()
     drag(b,a,dx=44)
@@ -72,7 +100,7 @@ def run():
     assert b in item_rows() and a not in item_rows(),item_rows()
     t.pick('收起子项：高血压')
     assert b not in item_rows()
-    print('PASS reorder, nest, outdent, subtree, cancel, cycle protection, unchanged draft, restart, root drop and edge scrolling',flush=True)
+    print('PASS title-only rename while held, independent drag handle, reorder, nest, outdent, subtree, cancel, unchanged draft, restart, root drop and edge scrolling',flush=True)
 
 
 if __name__=='__main__':

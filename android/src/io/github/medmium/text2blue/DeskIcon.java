@@ -10,7 +10,7 @@ import android.graphics.drawable.Drawable;
 
 /** Line icons drawn on a 24-unit grid, scaled to the density of the host view. */
 final class DeskIcon extends Drawable {
-    enum Shape { SCREENS, LIBRARY, RIGHT, DOWN, UP, BLUETOOTH, MORE, HISTORY }
+    enum Shape { SCREENS, LIBRARY, RIGHT, DOWN, UP, BLUETOOTH, MORE, GRIP, HISTORY }
     private final Shape shape;
     private final int size, ink, accent;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -50,6 +50,12 @@ final class DeskIcon extends Drawable {
         case BLUETOOTH:line(c,7,7,17,16,12,21,12,3,17,8,7,17);break;
         case MORE:
             pen(ink,0);for(int y=5;y<=19;y+=7)c.drawCircle(12,y,1.65f,p);break;
+        case GRIP:
+            pen(ink,0);
+            for(int y=6;y<=18;y+=6){
+                c.drawCircle(9,y,1.6f,p);c.drawCircle(15,y,1.6f,p);
+            }
+            break;
         case HISTORY:
             pen(accent,0); c.drawRoundRect(2,4,20,19,3,3,p);
             pen(ink,.65f); c.drawRoundRect(6.2f,6.5f,21,19.5f,2,2,p);
