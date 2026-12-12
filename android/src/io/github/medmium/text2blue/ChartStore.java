@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.database.SQLException;
 import android.database.sqlite.SQLiteConstraintException;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteStatement;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,6 +18,9 @@ final class ChartStore {
     // Existing v1 files require a kind value on INSERT. No application behavior reads it.
     private static final int LEGACY_KIND=4;
     static final long HOME=1;
+    // New rows sort by their monotonically increasing ID until a drop records an explicit order.
+    private static final String ORDER="COALESCE(position,id),id";
+    enum Placement { BEFORE, AFTER, CHILD }
     private final SQLiteDatabase db;
     static final class Node {
         final long id,parent;
@@ -34,15 +38,19 @@ final class ChartStore {
         db=SQLiteDatabase.openOrCreateDatabase(new File(context.getNoBackupFilesDir(),"chart-templates.db"),null);
         try {
             db.setForeignKeyConstraintsEnabled(true);
-            if (db.getVersion()==0) {
-                db.beginTransaction();
-                try {
-                    db.execSQL("CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER REFERENCES nodes(id) ON DELETE CASCADE,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 4),title TEXT NOT NULL COLLATE NOCASE,body TEXT NOT NULL DEFAULT '',UNIQUE(parent,title))");
+            db.beginTransaction();
+            try {
+                int version=db.getVersion();
+                if(version==0){
+                    db.execSQL("CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER REFERENCES nodes(id) ON DELETE CASCADE,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 4),title TEXT NOT NULL COLLATE NOCASE,body TEXT NOT NULL DEFAULT '',position INTEGER,UNIQUE(parent,title))");
                     db.execSQL("INSERT INTO nodes(id,parent,kind,title) VALUES(1,NULL,0,'全部条目')");
                     seed("呼吸内科","肺炎");seed("心血管内科","高血压");
-                    db.setVersion(1);db.setTransactionSuccessful();
-                } finally {db.endTransaction();}
-            } else if (db.getVersion()!=1) throw new SQLException("未知的模板库版本");
+                }else if(version==1){
+                    db.execSQL("ALTER TABLE nodes ADD COLUMN position INTEGER");
+                }else if(version!=2)throw new SQLException("未知的模板库版本");
+                if(version<2)db.setVersion(2);
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
         } catch (RuntimeException ex) {db.close();throw ex;}
     }
     void close(){db.close();}
@@ -68,14 +76,14 @@ final class ChartStore {
     }
     List<Node> catalog() {
         List<Node> out=new ArrayList<Node>();
-        try(Cursor c=db.rawQuery("SELECT id,parent,(body<>''),title FROM nodes WHERE parent IS NOT NULL ORDER BY parent,id",null)) {
+        try(Cursor c=db.rawQuery("SELECT id,parent,(body<>''),title FROM nodes WHERE parent IS NOT NULL ORDER BY parent,"+ORDER,null)) {
             while(c.moveToNext())out.add(node(c));
         }
         return out;
     }
     List<Node> children(long parent) {
         List<Node> out=new ArrayList<Node>();
-        try(Cursor c=db.rawQuery("SELECT id,parent,(body<>''),title FROM nodes WHERE parent=? ORDER BY id",new String[]{String.valueOf(parent)})) {
+        try(Cursor c=db.rawQuery("SELECT id,parent,(body<>''),title FROM nodes WHERE parent=? ORDER BY "+ORDER,new String[]{String.valueOf(parent)})) {
             while(c.moveToNext())out.add(node(c));
         }
         return out;
@@ -172,6 +180,45 @@ final class ChartStore {
         ContentValues v=new ContentValues();v.put("body",body.trim().isEmpty()?"":body);
         if(db.update("nodes",v,"id=?",new String[]{String.valueOf(id)})!=1)
             throw new IllegalArgumentException("这个条目已不存在");
+    }
+    void update(long id,String title,String body){
+        db.beginTransaction();
+        try{
+            rename(id,title);updateBody(id,body);db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+
+    long move(long id,long anchor,Placement placement){
+        if(id==HOME || id==anchor || (anchor==HOME && placement!=Placement.CHILD))
+            throw new IllegalArgumentException("请选择其他位置");
+        db.beginTransaction();
+        try{
+            Node source=get(id),target=get(anchor);
+            long parent=placement==Placement.CHILD?anchor:target.parent;
+            for(long ancestor=parent;ancestor!=HOME;ancestor=get(ancestor).parent){
+                if(ancestor==id)throw new IllegalArgumentException("不能移动到自己的子项中");
+            }
+            ArrayList<Long> order=new ArrayList<>();
+            for(Node n:children(parent))if(n.id!=id)order.add(n.id);
+            int index=order.size();
+            if(placement!=Placement.CHILD){
+                index=order.indexOf(anchor);
+                if(index<0)throw new IllegalArgumentException("目标位置已变更");
+                if(placement==Placement.AFTER)index++;
+            }
+            order.add(index,id);
+            if(source.parent!=parent){
+                ContentValues values=new ContentValues();values.put("parent",parent);
+                db.update("nodes",values,"id=?",new String[]{String.valueOf(id)});
+            }
+            try(SQLiteStatement rank=db.compileStatement("UPDATE nodes SET position=?1 WHERE id=?2 AND COALESCE(position,id)<>?1")){
+                for(int i=0;i<order.size();i++){
+                    rank.bindLong(1,i+1L);rank.bindLong(2,order.get(i));rank.executeUpdateDelete();
+                }
+            }
+            db.setTransactionSuccessful();return parent;
+        }catch(SQLiteConstraintException ex){throw new IllegalArgumentException("目标位置已有同名条目");}
+        finally{db.endTransaction();}
     }
     void remove(long id) {
         if(id==HOME)throw new IllegalArgumentException("不能删除根目录");

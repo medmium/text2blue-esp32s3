@@ -41,10 +41,7 @@ def main():
             run(*adb, "shell", "chmod", "444", remote + "/checks.jar")
             run(*adb, "shell", "CLASSPATH=" + remote + "/checks.jar", "app_process", "/", MAIN, remote)
         finally:
-            for name in subprocess.check_output([*adb, "shell", "ls", "-1", remote], text=True).splitlines():
-                if name in ("checks.jar", "chart-templates.db", "chart-templates.db-journal",
-                            "chart-templates.db-wal", "chart-templates.db-shm"):
-                    run(*adb, "shell", "rm", remote + "/" + name)
-            run(*adb, "shell", "rmdir", remote)
+            # This test created the UUID directory and both SQLite fixtures inside it.
+            run(*adb, "shell", "rm", "-rf", remote)
 if __name__ == "__main__":
     main()

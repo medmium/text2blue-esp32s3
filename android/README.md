@@ -8,6 +8,7 @@
 | --- | --- |
 | [ChatAppearance.java](src/io/github/medmium/text2blue/ChatAppearance.java) | 聊天页配色、连接按钮、消息记录与输入框 |
 | [ChartPanel.java](src/io/github/medmium/text2blue/ChartPanel.java) | 聊天页内的树形浏览、模板编辑和草稿插入 |
+| [ChartDrag.java](src/io/github/medmium/text2blue/ChartDrag.java) | 长按拖动条目、预览落点、边缘滚动和移动子树 |
 | [ChartTree.java](src/io/github/medmium/text2blue/ChartTree.java) | 按条目 ID 保存展开状态，生成带层级的可见条目 |
 | [ChartNameField.java](src/io/github/medmium/text2blue/ChartNameField.java) | 行内名称框的只读状态、编辑状态和输入法操作 |
 | [ChartSwipeRow.java](src/io/github/medmium/text2blue/ChartSwipeRow.java) | 区分列表纵向滚动和条目横向拖动，控制删除按钮的显示 |
@@ -51,8 +52,8 @@
 1. 顶部 **＋ 条目** 新建顶层条目。点任意行右侧的 **＋** 可以添加子条目，有正文的行也可以继续往下添加。新建条目时不会自动生成子项。
 2. 有子项的行左侧显示箭头，向右表示已收起，向下表示已展开。没有子项的行在这里留白。点箭头只切换这一支，其他同级条目保持原状。同一次浏览中，重新展开父项会恢复之前打开的子项。
 3. 标题后的 **≡** 表示此条目有正文，包括同时有子项的条目。点名称即可把正文插入待发送框的光标或选区。已展开的子项保持可见。点没有正文的名称，有子项时会展开或收起。点 **发送** 才会经蓝牙发送。
-4. **右滑露出编辑，左滑露出删除**。左右按钮同宽（76 dp），使用相同的触发距离。滑动不足会回弹。松手只显示按钮，点 **编辑** 打开正文编辑器，点 **删除** 打开确认框。点回该行或反向滑动，可以收起已露出的按钮。
-5. **长按名称**在原行改名。保存或取消正文编辑都不会往待发送框插入文字。确认删除父项会一并删除它的全部子孙。
+4. **长按名称后拖动**，松手时保存位置。拖到目标行的上沿或下沿，线条标出同级插入位置。拖到行中间或向右拖到目标行，边框标出将接收它的父项。往左拖可提升层级，拖到列表上方的提示栏可移至顶层末尾。靠近列表上下边缘会自动滚动。移动条目会带上其正文和所有子项，拖出面板松手可取消。
+5. **长按名称后原地松手**可以行内改名。**右滑**露出 **编辑**，点它可修改名称和正文。**左滑**露出 **删除**，点它并确认会删除该项和所有子项。两侧按钮同宽（76 dp），触发距离相同，滑动不足会回弹。
 6. 点 **导出**，勾选一个或多个条目，再点 **保存到文件** 选择 JSON 文件的位置。勾选父项会一并勾选全部子项，可以再逐项取消。
 7. 点 **导入** 打开导出的 JSON 文件，勾选需要的条目，点 **选择导入位置**。可以选顶层或任意已有条目作为父项，最后点 **导入**。只有勾选的条目会复制，保留名称、正文和相对层级。跳过中间目录时，子项归到最近的已选祖先。单独选中的文书直接放在目标位置。同级重名自动加上「（2）」「（3）」等后缀。
 
@@ -99,6 +100,8 @@ python3 android/test_link.py
 python3 android/test_chart_store.py --serial "$ANDROID_SERIAL" --android-jar "$ANDROID_JAR" --d8 "$BUILD_TOOLS/d8"
 # 在已安装新版 APK、初始草稿为空的专用模拟器上测试真实界面
 python3 android/test_chart_ui.py --serial emulator-5554
+# 在有初始模板的独立模拟器检查拖动、调整层级和重启恢复
+python3 android/test_chart_drag_ui.py --serial emulator-5554
 # 在独立模拟器检查菜单、发送记录和空状态
 python3 android/test_chat_design.py --serial emulator-5554
 # 在初始模板和下载目录均未经修改的专用模拟器验证文件往返
@@ -109,13 +112,15 @@ python3 android/test_chart_files_ui.py --serial emulator-5554
 
 | 项目 | 值 |
 | --- | --- |
-| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.19`（versionCode 20） |
+| 包名 / 版本 | `io.github.medmium.text2blue.screen` / `1.8.1-screen.20`（versionCode 21） |
 | 原版 1.8.1 APK SHA-256 | `0ab5d70e6226887fc57fb33bb0eb02c4c1d23c408293725ff017de5cdd4c022a` |
-| 已交付屏控版 APK SHA-256 | `6e4020b30c1daaf034e7bc0f1990e888d8f8fb6704495600b24cc4da6368f99c` |
+| 已交付屏控版 APK SHA-256 | `80f7f5e46bf020c1c1936ffce34654bc7763e05da3ef7b6eafdf5f027164a91f` |
 
 重建该版本时使用了 JDK 21、Android API 23 的 android.jar 和 DX 1.16。不同的 DEX 工具、ZIP 时间戳或签名密钥都可能改变整包摘要。使用不同签名的 APK 无法覆盖已安装的屏控版。
 
 ### 真机验证
+
+拖动排序在一加 PKG110 的独立测试库中验证。连续触摸完成同级排序、移入另一项、提升层级、移回顶层和贴边滚动。移动父项会保留其子项，拖出面板取消后草稿与顺序都保持原样。重新打开应用后，调整过的层级和顺序仍然有效。
 
 长模板在一加 PKG110 上用独立测试库验证。保存并插入含换行的 16,500 字符正文，模板与草稿逐字一致。再次插入后共 33,000 个字符，两次都能直接看到插入末尾。在已有草稿中间替换选区时，后文也完整保留。
 

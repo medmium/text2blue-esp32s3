@@ -37,6 +37,7 @@ final class ChartPanel {
     final ChartTree tree=new ChartTree();
     final BaseAdapter adapter;
     final ListView list;
+    final ChartDrag drag;
     final FrameLayout composer;
     ChartStore store;
     boolean expanded;
@@ -71,7 +72,12 @@ final class ChartPanel {
         contextAction.setBackground(ui.touch(ui.tint,0,10));contextAction.setTypeface(ChatAppearance.MEDIUM);
         contextAction.setFocusable(true);contextAction.setContentDescription("新建顶层条目");nav.addView(contextAction,-2,dp(36));
         contextAction.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addAt(ChartStore.HOME);}});
+        drag=new ChartDrag(this);content.addView(drag.hint,-1,dp(NAV_DP));
         list=new ListView(host){
+            @Override public boolean dispatchDragEvent(android.view.DragEvent event){
+                if(event.getLocalState()==drag)return drag.listEvent(event);
+                return super.dispatchDragEvent(event);
+            }
             @Override protected void onMeasure(int width,int height){
                 int desired=dp(ROW_DP)*Math.min(7,items.size());
                 int pixels=View.resolveSize(desired,height);
@@ -175,13 +181,13 @@ final class ChartPanel {
         show(false);
         return true;
     }
-    void close(){files.close();if(editing!=null)editing.cancel();if(store!=null)store.close();}
+    void close(){drag.finish();files.close();if(editing!=null)editing.cancel();if(store!=null)store.close();}
     void show(boolean open){
         if(open){
             try {if(store==null){store=new ChartStore(host);refresh(true,-1);}}
             catch(RuntimeException e){toast("模板库暂时无法读取");return;}
         }
-        if(!open){if(editing!=null)editing.cancel();closeActions();}
+        if(!open){drag.finish();if(editing!=null)editing.cancel();closeActions();}
         expanded=open;content.setVisibility(open?View.VISIBLE:View.GONE);composer.requestLayout();
         indicator.setImageDrawable(ui.icon(open?DeskIcon.Shape.UP:DeskIcon.Shape.DOWN,18,ui.muted));
         head.setContentDescription(open?"收起病历模板":"展开病历模板");
@@ -250,7 +256,7 @@ final class ChartPanel {
                 boolean closing=revealed==node.id;closeActions();if(closing)return;
                 if(node.hasBody)insertBody(node);else if(tree.hasChildren(node.id))toggleChildren();else toast("本条目暂无正文，可右滑后点「编辑」，或点＋添加子条目");
             }});
-            face.setOnLongClickListener(new View.OnLongClickListener(){public boolean onLongClick(View v){begin();return true;}});
+            face.setOnLongClickListener(new View.OnLongClickListener(){public boolean onLongClick(View v){return drag.start(ItemRow.this);}});
             delete=text("删除",15,Color.WHITE);delete.setGravity(Gravity.CENTER);
             delete.setBackgroundColor(0xffa92e32);delete.setFocusable(true);
             delete.setOnClickListener(new View.OnClickListener(){public void onClick(View v){closeActions();confirmDelete(node);}});
@@ -341,7 +347,8 @@ final class ChartPanel {
     void form(final long parent,final ChartStore.Node original){
         LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),dp(4));fields.setFocusableInTouchMode(true);
         final EditText name=new EditText(host);name.setSingleLine();name.setHint("名称");
-        name.setContentDescription("条目名称");if(original==null)fields.addView(name,-1,-2);
+        name.setContentDescription("条目名称");fields.addView(name,-1,-2);
+        if(original!=null)name.setText(original.title);
         final EditText body=new EditText(host);
         body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         body.setMinLines(4);body.setGravity(Gravity.TOP|Gravity.START);body.setHint("正文（可留空）");
@@ -360,11 +367,11 @@ final class ChartPanel {
             try{
                 long id;
                 if(original==null)id=store.add(parent,name.getText().toString(),body.getText().toString());
-                else {id=original.id;store.updateBody(id,body.getText().toString());}
+                else {id=original.id;store.update(id,name.getText().toString(),body.getText().toString());}
                 d.dismiss();
                 if(original==null)tree.open(parent);
                 refresh(true,original==null?id:-1);
-            }catch(IllegalArgumentException e){EditText field=original==null?name:body;
+            }catch(IllegalArgumentException e){EditText field=name;
                 field.setError(e.getMessage());field.requestFocus();}
             catch(RuntimeException e){toast("模板未保存，请检查本机存储空间");}
         }});

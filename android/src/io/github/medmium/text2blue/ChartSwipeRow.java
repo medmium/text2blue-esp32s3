@@ -48,6 +48,8 @@ final class ChartSwipeRow extends FrameLayout {
         });
         settle(side,false);
     }
+    float downX(){return startX;}
+    float downY(){return startY;}
     private void button(View b,boolean visible,boolean usable){
         b.setVisibility(visible?VISIBLE:INVISIBLE);b.setEnabled(usable);
         b.setImportantForAccessibility(usable?IMPORTANT_FOR_ACCESSIBILITY_YES:IMPORTANT_FOR_ACCESSIBILITY_NO);
