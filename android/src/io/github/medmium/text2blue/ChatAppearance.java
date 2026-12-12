@@ -84,7 +84,12 @@ final class ChatAppearance {
 
     void composer(EditText chat, View editor) {
         editor.setBackgroundColor(paper);editor.setPadding(dp(8),dp(6),dp(8),dp(6));
-        CardView card=(CardView)chat.getParent().getParent();
+        ScrollView outer=(ScrollView)chat.getParent();
+        CardView card=(CardView)outer.getParent();
+        // Let the editor own the viewport so it can scroll the caret into view.
+        outer.removeView(chat);card.removeView(outer);
+        card.addView(chat,new FrameLayout.LayoutParams(-1,-2));
+        chat.setVerticalScrollBarEnabled(true);
         card.setCardElevation(0);card.setCardBackgroundColor(entry);card.setRadius(dp(16));
         chat.setBackgroundTintList(null);chat.setBackgroundColor(Color.TRANSPARENT);
         chat.setTextSize(16);chat.setTextColor(ink);chat.setHintTextColor(muted);

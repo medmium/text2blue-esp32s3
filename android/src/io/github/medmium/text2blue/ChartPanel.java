@@ -375,7 +375,9 @@ final class ChartPanel {
         if(a<0 || b<0)a=b=draft.length();
         int at=Math.min(a,b),end=Math.max(a,b),suffix=draft.length()-end;
         draft.replace(at,end,body);
+        chat.requestFocus();
         chat.setSelection(Math.max(0,draft.length()-suffix));
+        chat.bringPointIntoView(chat.getSelectionEnd());
         toast("已插入待发送框");
     }
 }

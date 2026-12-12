@@ -53,6 +53,11 @@ def draft_layout(ns):
  for child in (field,send):
   assert row[1]<=child[1]<child[3]<=row[3],(child,row)
  assert field[2]<=send[0] and by_id('bt_send')['clickable']=='true'
+ # A second scrolling viewport around the editor can clip the insertion caret.
+ for node in ns:
+  if node['class']=='android.widget.ScrollView' and node['scrollable']=='true':
+   x,y,r,b=bounds(node)
+   assert not (x<=field[0] and field[2]<=r and y<=field[1] and field[3]<=b)
  return tree,row,send
 
 def check_draft_viewport():
