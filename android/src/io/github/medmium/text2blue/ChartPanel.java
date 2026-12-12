@@ -214,10 +214,10 @@ final class ChartPanel {
     final class ItemRow implements ChartNameField.Actions {
         final ChartTree.Row row;
         final ChartStore.Node node;
-        final LinearLayout face;
+        final LinearLayout face,titleLine;
         final ChartNameField name;
         final ImageView arrow;
-        final TextView add,save,cancel,delete;
+        final TextView bodyMark,add,save,cancel,delete;
         final ChartSwipeRow swipe;
         ItemRow(ChartTree.Row entry){
             row=entry;node=entry.node;
@@ -230,7 +230,15 @@ final class ChartPanel {
             arrow.setFocusable(true);arrow.setOnClickListener(new View.OnClickListener(){public void onClick(View v){toggleChildren();}});
             name=new ChartNameField(host,node.title,"条目名称",this,ui);
             if(entry.depth==0)name.setTypeface(ChatAppearance.MEDIUM);
-            face.addView(name,new LinearLayout.LayoutParams(0,dp(40),1));
+            FrameLayout titleArea=new FrameLayout(host);
+            face.addView(titleArea,new LinearLayout.LayoutParams(0,dp(40),1));
+            titleLine=row();titleLine.setBaselineAligned(false);
+            titleArea.addView(titleLine,new FrameLayout.LayoutParams(-2,-1));
+            // Wrap short titles with their mark. On narrow rows only the title shrinks.
+            titleLine.addView(name,new LinearLayout.LayoutParams(-2,-1,1));
+            bodyMark=text("≡",16,ui.accent);
+            bodyMark.setSingleLine();bodyMark.setContentDescription("有正文");
+            titleLine.addView(bodyMark,-2,-2);
             add=button("＋","");add.setTextSize(20);
             add.setOnClickListener(new View.OnClickListener(){public void onClick(View v){addAt(node.id);}});
             save=button("完成","保存名称");cancel=button("取消","取消改名");
@@ -267,6 +275,10 @@ final class ChartPanel {
         }
         void display(boolean active){
             face.setContentDescription(active?null:"条目："+node.title);
+            bodyMark.setVisibility(node.hasBody && !active?View.VISIBLE:View.GONE);
+            FrameLayout.LayoutParams titleSize=(FrameLayout.LayoutParams)titleLine.getLayoutParams();
+            titleSize.width=active?ViewGroup.LayoutParams.MATCH_PARENT:ViewGroup.LayoutParams.WRAP_CONTENT;
+            titleLine.setLayoutParams(titleSize);
             delete.setContentDescription("删除："+node.title);
             boolean branch=tree.hasChildren(node.id);
             arrow.setVisibility(active?View.GONE:branch?View.VISIBLE:View.INVISIBLE);arrow.setClickable(branch);arrow.setFocusable(branch);

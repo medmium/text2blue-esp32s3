@@ -93,6 +93,12 @@ def rebuild_dex(original, temp):
     classes += ["c/c/a/e0/"+n for n in ("a","b","c","d","e","f","g","j","k","q","s","s$a")]
     for name in classes:
         (src/(name+".smali")).unlink()
+    # Route only the chat send button through the message-boundary writer.
+    send = src/"c/c/a/l.smali"
+    code = send.read_text()
+    original_call = "invoke-virtual {p1, v0, v3}, Lcom/lvgg/text2blue/MainActivity;->N("
+    assert code.count(original_call) == 1 and '"GBK"' in code
+    send.write_text(code.replace(original_call, "invoke-static {p1, v0, v3}, Lio/github/medmium/text2blue/ScreenActivity;->sendMessage(Lcom/lvgg/text2blue/MainActivity;"))
     out = temp/"base.dex"
     tool("smali", "assemble", src, "-o", out)
     result = out.read_bytes()

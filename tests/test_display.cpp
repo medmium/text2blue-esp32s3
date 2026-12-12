@@ -77,5 +77,27 @@ int main(int argc,char** argv){
  for(auto k:{Kind::Invalid,Kind::Full,Kind::Disconnected,Kind::Offline,Kind::Dropped,Kind::Sent}){
    s.add(k,5000,100);render();
  }
+ // Check each combination paints the entire display, including newly uncovered strips.
+ for(unsigned mask=0;mask<=rx::Screen::All;++mask){
+   Layout layout(mask,10);assert(layout.rows>=3 && layout.rows<=8);
+   Message sample;std::string lines="A\nB\nC\nD\nE\nF\nG\nH\nI\nJ";
+   sample.ingest(reinterpret_cast<const uint8_t*>(lines.data()),lines.size(),1);
+   auto frame=sample.visible(layout.rows);unsigned y=0;
+   paint(b,s,frame,font.data(),[&](unsigned pos,unsigned height,uint16_t* pixels){
+     assert(y==pos && height<=MaxStrip && y+height<=H);
+     std::copy(pixels,pixels+height*W,img.begin()+y*W);y+=height;
+   },mask);
+   assert(y==H);
+   if(mask==0)assert(std::all_of(img.begin(),img.end(),[](uint16_t c){return c==bg;}));
+   if(mask==rx::Screen::Body){
+     assert(!layout.header && layout.rows==8 && frame.lines[0].cp[0]=='C');
+     assert(std::all_of(img.begin(),img.end(),[](uint16_t c){return c==bg || c==ink;}));
+     sample.previous(layout.rows);assert(sample.visible(layout.rows).lines[0].cp[0]=='A');
+   }
+ }
+ Message framed;const uint8_t a='A',z='Z';
+ framed.ingest(&a,1,0,true);framed.ingest(&z,1,3000,true);
+ assert(framed.visible().lines[0].length==2);framed.boundary();framed.ingest(&a,1,3001,true);
+ assert(framed.visible().lines[0].length==1);
  puts("PASS: display history, coalescing, counters, link badges, wraparound and rendered strip bounds.");
 }

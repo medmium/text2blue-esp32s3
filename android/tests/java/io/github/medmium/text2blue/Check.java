@@ -44,6 +44,11 @@ public class Check {
     t.accept(TypingDelay.apply(c,started),started);assert t.pending() && t.wanted==10;
     byte[] screen=ScreenLink.apply(c,true,99);assert TypingDelay.value(screen)==20;
     t.reset();assert !t.pending() && t.actual==0;
+    assert ScreenLink.readControls(c).length==5; // Existing receiver.
+    a.peer.modules=63;assert ScreenLink.readControls(c)[5]==63;
+    assert ScreenLink.report(c).length==5; // One-shot extended read.
+    byte[] selected=ScreenLink.apply(c,true,17,4);
+    assert selected[5]==4 && selected[3]==17 && TypingDelay.value(selected)==20;
     LiveScreenCheck.run();
     System.out.println("Android screen and timing protocol, backward compatibility, and live synchronization tests passed");
   }

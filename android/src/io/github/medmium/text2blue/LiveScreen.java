@@ -4,17 +4,17 @@ package io.github.medmium.text2blue;
 final class LiveScreen {
     static final class Request {
         final boolean write, on;
-        final int percent;
-        Request(boolean write, boolean on, int percent) {
-            this.write = write; this.on = on; this.percent = percent;
+        final int percent, modules;
+        Request(boolean write, boolean on, int percent, int modules) {
+            this.write = write; this.on = on; this.percent = percent; this.modules = modules;
         }
     }
     boolean ready, pending, on, saved;
-    int percent;
+    int percent, modules=-1;
     private Request current;
 
     void reset() {
-        current = null;
+        current = null; modules=-1;
         ready = pending = saved = false;
     }
 
@@ -24,9 +24,14 @@ final class LiveScreen {
         return true;
     }
 
+    boolean selectModules(int mask) {
+        if (!ready || modules<0 || mask<0 || mask>63 || modules==mask) return false;
+        modules=mask;pending=true;return true;
+    }
+
     Request start(boolean allowRead) {
         if (current != null || (!pending && !allowRead)) return null;
-        return current = new Request(pending, on, percent);
+        return current = new Request(pending, on, percent, modules);
     }
 
     boolean complete(Request request, byte[] report) {
@@ -38,9 +43,10 @@ final class LiveScreen {
         }
         boolean actualOn = report[2] != 0;
         int actualPercent = report[3];
+        int actualModules = report.length==6 ? report[5] : -1;
         // A newer edit may have arrived during either a read or a write.
-        if (!pending || (on == actualOn && percent == actualPercent)) {
-            pending = false; on = actualOn; percent = actualPercent;
+        if (!pending || (on == actualOn && percent == actualPercent && modules == actualModules)) {
+            pending = false; on = actualOn; percent = actualPercent; modules=actualModules;
         }
         ready = true; saved = (report[4] & 1) != 0;
         return true;

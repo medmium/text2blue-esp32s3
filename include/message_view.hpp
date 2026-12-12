@@ -3,9 +3,9 @@
 #include <algorithm>
 
 namespace lcdlog {
-// 28 halfwidth cells per line, three lines on screen. Only decoded text enters the buffer.
+// 28 halfwidth cells per line, up to eight lines on screen. Only decoded text enters the buffer.
 struct Line { uint16_t cp[28]{}; uint8_t length=0, cells=0; };
-struct Page { Line lines[3]{}; unsigned number=1,pages=1; };
+struct Page { Line lines[8]{}; unsigned number=1,pages=1,lineCount=1; };
 struct Message {
   static constexpr unsigned capacity=96;
   Line lines[capacity]{};
@@ -43,9 +43,9 @@ struct Message {
     }
     return true;
   }
-  bool ingest(const uint8_t* b,size_t n,uint32_t now){
+  bool ingest(const uint8_t* b,size_t n,uint32_t now,bool framed=false){
     if(!n)return true;
-    const bool restart=fresh || uint32_t(now-last)>=2200;
+    const bool restart=fresh || (!framed && uint32_t(now-last)>=2200);
     last=now;
     uint8_t old=restart?0:lead,check=old;
     if(!decode(b,n,check,[](uint16_t){})){lead=0;if(restart)fresh=true;return false;}
@@ -54,12 +54,12 @@ struct Message {
     decode(b,n,old,[this](uint16_t cp){append(cp);});lead=old;
     ++revision;return true;
   }
-  unsigned pages() const{return (size+2)/3;}
-  void previous(){if(pages()>1){back=(back+1)%pages();++revision;}}
-  Page visible() const {
-    Page p;p.pages=pages();p.number=p.pages-back;
-    // The live view follows the last three lines. Previous pages never skip any line.
-    unsigned end=size-3*back,begin=end>3?end-3:0;
+  unsigned pages(unsigned rows=3) const{return (size+rows-1)/rows;}
+  void previous(unsigned rows=3){if(pages(rows)>1){back=(back+1)%pages(rows);++revision;}}
+  Page visible(unsigned rows=3) const {
+    Page p;p.lineCount=size;p.pages=pages(rows);p.number=p.pages-std::min(back,p.pages-1);
+    // The live view follows the last screenful. Previous pages never skip any line.
+    unsigned end=size-rows*(p.pages-p.number),begin=end>rows?end-rows:0;
     for(unsigned i=begin;i<end;++i)p.lines[i-begin]=lines[(first+i)%capacity];
     return p;
   }

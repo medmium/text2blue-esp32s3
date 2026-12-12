@@ -39,7 +39,7 @@ final class ScreenLink {
     }
     static byte[] report(BluetoothGattCharacteristic c) throws Exception {
         byte[] b=connection().g(c,true);
-        if (b==null || b.length!=5 || b[0]!=0x53 || b[1]!=1 || b[2]<0 || b[2]>1 || b[3]<1 || b[3]>100)
+        if (b==null || (b.length!=5 && b.length!=6) || (b.length==6 && (b[5]<0 || b[5]>63)) || b[0]!=0x53 || b[1]!=1 || b[2]<0 || b[2]>1 || b[3]<1 || b[3]>100)
             throw new IOException("无法读取屏幕状态，请重连后再试。");
         return b;
     }
@@ -48,13 +48,23 @@ final class ScreenLink {
         if ((b[4]&2)==0) throw new IOException("接收器报告屏幕未就绪。");
         return b;
     }
+    static byte[] readControls(BluetoothGattCharacteristic c) throws Exception {
+        byte[] query={0x53,2};
+        if(connection().i(c,query,query.length)!=query.length)throw new IOException("显示项目读取失败");
+        return read(c); // Older boards ignore the query and return their five-byte status.
+    }
     static byte[] apply(BluetoothGattCharacteristic c,boolean on,int percent) throws Exception {
-        byte[] frame={0x53,1,(byte)(on?1:0),(byte)percent};
+        return apply(c,on,percent,-1);
+    }
+    static byte[] apply(BluetoothGattCharacteristic c,boolean on,int percent,int modules) throws Exception {
+        byte[] frame=modules<0?new byte[]{0x53,1,(byte)(on?1:0),(byte)percent}
+            :new byte[]{0x53,2,(byte)(on?1:0),(byte)percent,(byte)modules};
         if (b.a.a.a.d().i(c,frame,frame.length)!=frame.length) throw new IOException("设置未发出，请重新连接。");
         byte[] last=null;
         for (int i=0;i<12;i++) {
             Thread.sleep(100);
-            last=read(c);
+            last=modules<0?read(c):readControls(c);
+            if(modules>=0 && (last.length!=6 || last[5]!=modules)){last=null;continue;}
             if (last[2]==frame[2] && last[3]==frame[3] && (last[4]&1)!=0) return last;
         }
         if(last!=null && last[2]==frame[2] && last[3]==frame[3])return last;

@@ -12,6 +12,18 @@ def menu():
     return t.ui()
 
 
+def has_body_mark(nodes, row):
+    def bounds(n):
+        return tuple(map(int, re.findall(r'\d+', n['bounds'])))
+    left, top, right, bottom = bounds(t.item(nodes, row))
+    for n in nodes:
+        if n['text'] == '≡' and n['content-desc'] == '有正文':
+            x, y, r, b = bounds(n)
+            if left <= x < r <= right and top <= y < b <= bottom:
+                return True
+    return False
+
+
 def run():
     n=t.app_start()
     assert t.item(n,'暂无发送记录') and t.item(n,'连接蓝牙')
@@ -27,6 +39,8 @@ def run():
     t.pick('展开子项：呼吸内科');t.pick('展开子项：肺炎')
     n=t.ui()
     assert t.item(n,'收起子项：肺炎') and not t.item(n,'展开子项：首次病程记录')
+    assert not has_body_mark(n,'条目：肺炎') and has_body_mark(n,'条目：入院记录')
+    assert has_body_mark(n,'条目：首次病程记录')
     t.pick('收起子项：肺炎');t.pick('展开子项：肺炎');t.pick('条目：首次病程记录')
     n=t.ui();draft=t.editor(n)['text'];assert '诊疗计划' in draft and t.item(n,'导出模板条目')
     t.tap('发送',n);n=t.ui()
@@ -36,7 +50,16 @@ def run():
         t.savepng('聊天与模板.png')
     t.tap('清除记录',menu())
     n=t.ui();assert t.item(n,'暂无发送记录') and not t.item(n,draft)
-    print('PASS template expand/collapse, insertion, chat history, screen/timing dialogs and removal of the agreement UI',flush=True)
+    n=t.inline('条目：入院记录','条目名称',n)
+    assert not has_body_mark(n,'条目名称')
+    t.tap('取消改名',n)
+    t.right('条目：肺炎');t.type_('body');t.tap('保存')
+    n=t.seek('条目：肺炎')
+    assert has_body_mark(n,'条目：肺炎') and t.item(n,'收起子项：肺炎')
+    t.right('条目：肺炎')
+    t.adb('shell','input','keyevent','123','67','67','67','67');t.tap('保存')
+    assert not has_body_mark(t.seek('条目：肺炎'),'条目：肺炎')
+    print('PASS body markers, inline rename, template expand/collapse, insertion, chat history, screen/timing dialogs and removal of the agreement UI',flush=True)
 
 
 if __name__=='__main__':

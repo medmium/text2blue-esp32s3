@@ -7,4 +7,5 @@ public abstract class MainActivity extends Activity {
     public List<BluetoothGattService> x;
     public android.bluetooth.BluetoothGattCharacteristic B;
     public boolean y;
+    public native void N(android.bluetooth.BluetoothGattCharacteristic c,byte[] data);
 }

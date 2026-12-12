@@ -1,5 +1,6 @@
 #pragma once
 #include "display_log.hpp"
+#include "screen_control.hpp"
 #include "display_labels.hpp"
 #include "message_view.hpp"
 #include "text_bitmap.hpp"
@@ -59,37 +60,62 @@ inline art::Label message(Kind k) {
   }
   return art::Boot;
 }
-template<class Push> void paint(Strip& b,const State& s,const Page& page,const uint8_t* font,Push push){
-  b.clear(26,panel);b.bar(0,0,3,25,teal);
-  b.label(8,3,s.mode==rx::HostMode::Ubuntu?art::Ubuntu:art::Win,teal);
-  b.bar(68,10,5,5,s.ble?teal:dim);
-  int nameX=80,limit=page.pages>1?194:240;
-  const char16_t* name=s.peerLabel();
-  int fullWidth=0;for(auto p=name;*p;++p)fullWidth+=*p<127?8:16;
-  const bool clipped=nameX+fullWidth>limit;
-  for(;*name;++name){
-    if(clipped && nameX+(*name<127?8:16)>limit-16)break;
-    nameX=b.glyph(nameX,4,*name,font,s.ble?ink:dim);
+struct Layout {
+  bool header;
+  unsigned bodyHeight,rows;
+  Layout(uint8_t mask,unsigned lineCount){
+    using S=rx::Screen;
+    unsigned free=H-((mask&S::Log)?38:0)-((mask&S::Stats)?20:0);
+    header=(mask&(S::Mode|S::Peer)) ||
+      ((mask&S::Pages) && (mask&S::Body) && lineCount>free/16);
+    bodyHeight=free-(header?26:0);
+    rows=bodyHeight/16;
   }
-  if(clipped)b.glyph(nameX,4,0x2026,font,dim);
-  if(page.pages>1){
-    int x=b.number(196,3,page.number,dim);x=b.label(x,3,art::Slash,dim);b.number(x,3,page.pages,dim);
+};
+template<class Push> void paint(Strip& b,const State& s,const Page& page,const uint8_t* font,Push push,uint8_t mask=rx::Screen::All){
+  using S=rx::Screen;
+  Layout layout(mask,page.lineCount);
+  unsigned y=0;
+  if(layout.header){
+    b.clear(26,panel);b.bar(0,0,3,25,teal);
+    if(mask&S::Mode)b.label(8,3,s.mode==rx::HostMode::Ubuntu?art::Ubuntu:art::Win,teal);
+    const bool pageNumber=(mask&S::Body) && (mask&S::Pages) && page.pages>1;
+    if(mask&S::Peer){
+      int dot=(mask&S::Mode)?68:8;
+      b.bar(dot,10,5,5,s.ble?teal:dim);
+      int nameX=dot+12,limit=pageNumber?194:240;
+      const char16_t* name=s.peerLabel();
+      int fullWidth=0;for(auto p=name;*p;++p)fullWidth+=*p<127?8:16;
+      const bool clipped=nameX+fullWidth>limit;
+      for(;*name;++name){
+        if(clipped && nameX+(*name<127?8:16)>limit-16)break;
+        nameX=b.glyph(nameX,4,*name,font,s.ble?ink:dim);
+      }
+      if(clipped)b.glyph(nameX,4,0x2026,font,dim);
+    }
+    if(pageNumber){
+      int x=b.number(196,3,page.number,dim);x=b.label(x,3,art::Slash,dim);b.number(x,3,page.pages,dim);
+    }
+    b.bar(0,25,W,1,rule);push(y,26,b.pixels);y+=26;
   }
-  b.bar(0,25,240,1,rule);push(0,26,b.pixels);
-  for(unsigned row=0;row<3;++row){
-    b.clear(17,bg);int x=8;
-    const auto& line=page.lines[row];
-    for(unsigned j=0;j<line.length;++j){
-      x=b.glyph(x,0,line.cp[j],font,ink);
+  const unsigned end=y+layout.bodyHeight;
+  if(mask&S::Body){
+    unsigned height=std::min(17u,layout.bodyHeight/layout.rows);
+    for(unsigned row=0;row<layout.rows;++row){
+      b.clear(height,bg);int x=8;
+      const auto& line=page.lines[row];
+      for(unsigned j=0;j<line.length;++j)x=b.glyph(x,0,line.cp[j],font,ink);
+      if(!row && mask==S::All && page.lineCount==1 && !line.length){
+        b.clear(18,bg);b.label(8,0,art::Empty,dim);
+      }
+      push(y,height,b.pixels);y+=height;
     }
-    if(!row && page.pages==1 && !line.length && !page.lines[1].length && !page.lines[2].length){
-      // Pre-rendered labels are 18 pixels high so use a taller temporary strip here.
-      b.clear(18,bg);b.label(8,0,art::Empty,dim);
-    }
-    push(26+17*row,17,b.pixels);
+  }
+  while(y<end){
+    unsigned h=std::min(MaxStrip,end-y);b.clear(h,bg);push(y,h,b.pixels);y+=h;
   }
   const unsigned skip=s.size>2?s.size-2:0;
-  for(unsigned row=0;row<2;++row){
+  for(unsigned row=0;(mask&S::Log) && row<2;++row){
     b.clear(19,bg); const auto i=skip+row;
     if(row==0)b.bar(0,0,240,1,rule);
     if(i<s.size){
@@ -103,13 +129,14 @@ template<class Push> void paint(Strip& b,const State& s,const Page& page,const u
         b.label(x+3,1,e.kind==Kind::Packet?art::Bytes:art::Chars,dim);
       }
     }
-    push(77+19*row,19,b.pixels);
+    push(y,19,b.pixels);y+=19;
   }
+  if(!(mask&S::Stats))return;
   b.clear(20,panel);b.bar(0,0,240,1,rule);
   int x=b.label(5,1,art::Total,dim);
   x=b.total(x+5,1,s.bytes,ink);b.label(x+2,1,art::Bytes,dim);
   x=b.label(131,1,art::Sent,dim);
   x=b.total(x+4,1,s.chars,ink);b.label(x+2,1,art::Chars,dim);
-  push(115,20,b.pixels);
+  push(y,20,b.pixels);
 }
 }

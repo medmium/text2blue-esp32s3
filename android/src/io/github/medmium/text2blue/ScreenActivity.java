@@ -20,7 +20,37 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     private static final int CONNECT=0x7f080056, CONNECTED=0x7f080057, DISCONNECT=0x7f080058,
         NAME=0x7f080059, ABOUT=0x7f08000e, SHARE=0x7f08015d;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService messages=Executors.newSingleThreadExecutor();
     private boolean foreground, disposed;
+    // Called by the chat send button after the original GBK/newline conversion.
+    public static void sendMessage(com.lvgg.text2blue.MainActivity owner,final BluetoothGattCharacteristic text,final byte[] data){
+        final ScreenActivity host=(ScreenActivity)owner;
+        final BluetoothGattCharacteristic control=ScreenLink.find(host);
+        if(control==null || text==null || !"0000fff2-0000-1000-8000-00805f9b34fb".equals(text.getUuid().toString())){
+            owner.N(text,data);return;
+        }
+        host.messages.execute(new Runnable(){public void run(){
+            try{
+                for(int pos=0;pos<data.length;pos+=100){
+                    if(pos>0)Thread.sleep(1500);
+                    final int offset=pos;
+                    host.worker.submit(new java.util.concurrent.Callable<Void>(){public Void call() throws Exception {
+                        if(ScreenLink.find(host)!=control || host.B!=text)throw new IOException();
+                        if(offset==0){
+                            byte[] begin={0x4d,2,(byte)data.length,(byte)(data.length>>>8),(byte)(data.length>>>16),(byte)(data.length>>>24)};
+                            if(b.a.a.a.d().i(control,begin,begin.length)!=begin.length)throw new IOException();
+                        }
+                        byte[] chunk=java.util.Arrays.copyOfRange(data,offset,Math.min(data.length,offset+100));
+                        if(b.a.a.a.d().i(text,chunk,chunk.length)!=chunk.length)throw new IOException();
+                        return null;
+                    }}).get();
+                }
+            }catch(InterruptedException e){Thread.currentThread().interrupt();}
+            catch(Exception e){host.runOnUiThread(new Runnable(){public void run(){
+                if(!host.disposed)Toast.makeText(host,"本次发送中断，请核对电脑上的文字。",Toast.LENGTH_LONG).show();
+            }});}
+        }});
+    }
     private Controls controls;
     private TimingDialog timing;
     private ChartPanel templates;
@@ -134,7 +164,7 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
         if (timing != null) timing.dispose();
         if (templates != null) templates.close();
         if (controls != null) controls.handler.removeCallbacksAndMessages(null);
-        worker.shutdownNow(); super.onDestroy();
+        messages.shutdownNow(); worker.shutdownNow(); super.onDestroy();
     }
     private int dp(int value) { return Math.round(getResources().getDisplayMetrics().density * value); }
 
@@ -143,6 +173,10 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
         final Handler handler = new Handler(Looper.getMainLooper());
         final LiveScreen state = new LiveScreen();
         final Switch power = new Switch(ScreenActivity.this);
+        final String[] moduleLabels={"系统模式","手机名称","传输正文","页码","收发日志","收发统计"};
+        final Switch[] modules=new Switch[moduleLabels.length];
+        final Button bodyOnly=new Button(ScreenActivity.this);
+        final TextView moduleHint=new TextView(ScreenActivity.this);
         final SeekBar slider = new SeekBar(ScreenActivity.this);
         final TextView level = new TextView(ScreenActivity.this), status = new TextView(ScreenActivity.this);
         final AlertDialog dialog;
@@ -160,6 +194,19 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
             level.setPadding(0, dp(18), 0, 0); col.addView(level);
             slider.setMax(99); slider.setMinimumHeight(dp(44)); slider.setContentDescription("背光亮度"); col.addView(slider);
             status.setPadding(0, dp(12), 0, 0); status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); col.addView(status);
+            bodyOnly.setText("仅显示正文");col.addView(bodyOnly);
+            bodyOnly.setOnClickListener(new View.OnClickListener(){public void onClick(View v){chooseModules(4);}});
+            moduleHint.setText("选择板上显示的项目");col.addView(moduleHint);
+            for(int i=0;i<modules.length;i++){
+                final int bit=1<<i;
+                Switch field=modules[i]=new Switch(ScreenActivity.this);
+                field.setText(moduleLabels[i]);field.setMinHeight(dp(48));col.addView(field);
+                field.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener(){
+                    public void onCheckedChanged(CompoundButton button,boolean checked){
+                        if(!binding)chooseModules(checked?state.modules|bit:state.modules&~bit);
+                    }
+                });
+            }
             ScrollView scroll = new ScrollView(ScreenActivity.this); scroll.addView(col);
             dialog = new AlertDialog.Builder(ScreenActivity.this).setTitle("接收器屏幕").setView(scroll)
                 .setNegativeButton("完成", null).create();
@@ -185,6 +232,9 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
                 }
             });
         }
+        void chooseModules(int mask){
+            if(state.selectModules(mask)){nextWrite=0;render();schedule(0);}
+        }
         void open() { dialog.show(); refresh(); }
         void refresh() {
             if (!busy && !state.pending) state.reset();
@@ -207,6 +257,13 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
         void render() {
             binding = true;
             try {
+                boolean supported=state.ready && state.modules>=0;
+                for(int i=0;i<modules.length;i++){
+                    modules[i].setEnabled(supported);
+                    modules[i].setChecked(supported && (state.modules&(1<<i))!=0);
+                }
+                bodyOnly.setEnabled(supported && state.modules!=4);
+                moduleHint.setText(state.ready && !supported?"升级接收器固件后可选择显示项目":"选择板上显示的项目");
                 power.setEnabled(state.ready); slider.setEnabled(state.ready && state.on);
                 if (state.ready) {
                     power.setChecked(state.on); slider.setProgress(state.percent-1);
@@ -237,7 +294,7 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
             if (op.write) nextWrite = now + DRAG_MS;
             worker.execute(new Runnable() { public void run() {
                 byte[] result = null; String error = null;
-                try { result = op.write ? ScreenLink.apply(target, op.on, op.percent) : ScreenLink.read(target); }
+                try { result = op.write ? ScreenLink.apply(target, op.on, op.percent,op.modules) : ScreenLink.readControls(target); }
                 catch (Exception e) { error = e instanceof IOException ? e.getMessage() : "蓝牙通信失败，正在重新读取。"; }
                 final byte[] reply = result; final String failure = error;
                 handler.post(new Runnable() { public void run() {

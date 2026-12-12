@@ -2,6 +2,9 @@ package io.github.medmium.text2blue;
 
 final class LiveScreenCheck {
     static byte[] report(boolean on, int pct) { return new byte[]{0x53,1,(byte)(on?1:0),(byte)pct,3}; }
+    static byte[] report(int modules){
+        return new byte[]{0x53,1,1,21,3,(byte)modules};
+    }
     static void run() {
         LiveScreen s = new LiveScreen();
         assert s.start(false) == null && !s.select(true, 75);
@@ -33,5 +36,10 @@ final class LiveScreenCheck {
         read=s.start(true); s.complete(read, null);
         assert !s.ready && !s.pending && !s.select(true,50);
         s.complete(s.start(true),report(true,21)); assert s.ready && s.percent==21;
+        assert !s.selectModules(4);
+        s.complete(s.start(true),report(63));assert s.selectModules(4);
+        first=s.start(false);assert s.selectModules(20);
+        s.complete(first,report(4));assert s.pending && s.modules==20;
+        s.complete(s.start(false),report(20));assert !s.pending && s.modules==20;
     }
 }
