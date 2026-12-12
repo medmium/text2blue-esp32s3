@@ -35,6 +35,10 @@ int main(int argc,char** argv){
  State s;
  s.add(Kind::Boot,0);s.host(true,1300);s.host(true,1400);
  s.link(true,2010);s.link(true,2050);
+ const uint8_t named[]={0x4e,1,'X','1',' ',0xca,0xd6,0xbb,0xfa},badName[]={0x4e,1,0x81};
+ assert(PeerName::decode(named,sizeof named,s.peer));
+ assert(!PeerName::decode(badName,sizeof badName,s.peer));
+ assert(std::u16string(s.peerLabel())==u"X1 手机");
  s.receive(1,3000);s.receive(12,3040);
  assert(s.size==4 && s.at(3).kind==Kind::Packet && s.at(3).count==13);
  for(int i=0;i<10;i++)s.key();
@@ -48,7 +52,17 @@ int main(int argc,char** argv){
      std::copy(pixels,pixels+h*W,img.begin()+W*y);nextY+=h;
    });
    assert(nextY==H);
-   assert(img[0]==teal && img[10*W+139]==(s.usb?teal:dim) && img[10*W+192]==(s.ble?teal:dim));
+   assert(img[0]==teal && img[10*W+68]==(s.ble?teal:dim));
+   unsigned x=80;
+   for(auto p=s.peerLabel();*p;++p){
+     const auto* glyph=bitmap(font.data(),*p);
+     unsigned w=*p<127?8:16;
+     for(unsigned r=0;r<16;r++)for(unsigned k=0;k<w;k++){
+       bool set=glyph[r*(w/8)+k/8]&(0x80>>(k%8));
+       assert(img[(4+r)*W+x+k]==(set?(s.ble?ink:dim):panel));
+     }
+     x+=w;
+   }
  };
  render();
  if(argc==2){FILE* f=fopen(argv[1],"wb");assert(f);fprintf(f,"P6\n%u %u\n255\n",W,H);
@@ -58,6 +72,7 @@ int main(int argc,char** argv){
  s.receive(1,2550);assert(s.at(3).count==1);
  s.host(false,2600);s.link(false,2601);s.add(Kind::Dropped,2602);
  assert(!s.ble && !s.usb && s.at(3).kind==Kind::Dropped);
+ assert(!s.peer.text[0] && std::u16string(s.peerLabel())==u"未连接");
  s.chars=s.bytes=UINT32_MAX;s.add(Kind::Packet,UINT32_MAX,UINT32_MAX);render();
  for(auto k:{Kind::Invalid,Kind::Full,Kind::Disconnected,Kind::Offline,Kind::Dropped,Kind::Sent}){
    s.add(k,5000,100);render();

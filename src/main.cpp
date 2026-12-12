@@ -202,6 +202,10 @@ class ScreenControl:public BLECharacteristicCallbacks{
   }
   void onWrite(BLECharacteristic* c,esp_ble_gatts_cb_param_t* p)override{
     auto bytes=c->getValue();rx::Screen next;
+    lcdlog::PeerName peer;
+    if(lcdlog::PeerName::decode((const uint8_t*)bytes.data(),bytes.size(),peer)){
+      Guard g;if(active==p->write.conn_id){timeline.peer=peer;++timeline.revision;}return;
+    }
     uint8_t delayMs;
     if(rx::TypingDelay::parse((const uint8_t*)bytes.data(),bytes.size(),delayMs)){
       Guard g;if(active==p->write.conn_id)timing.wanted=delayMs;return;
@@ -303,6 +307,12 @@ void command(const char* line){
     return;
   }
 #ifdef RX_GEEK_LCD
+  if(!strcmp(line,"LCDPEER")){
+    if(!screenReady || !visible){port.println("RX1 LCD OFF");return;}
+    port.print("RX1 LCDPEER ");
+    for(auto cp=painted.peerLabel();*cp;++cp)port.printf("%04X",unsigned(*cp));
+    port.println();return;
+  }
   if(!strcmp(line,"SCREEN")){
     port.printf("RX1 SCREEN %s %u %lu %s %s %lu\n",visible?"ON":"OFF",unsigned(applied.percent),
       (unsigned long)display.actualDuty(),savedScreen?"SAVED":"VOLATILE",screenReady?"READY":"ERROR",(unsigned long)frames);return;

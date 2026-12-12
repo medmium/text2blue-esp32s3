@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 from manifest import edit
 from colors import apply_palette
+from remove_legacy_pages import rebuild_dex, remove_resources, removed_file
 
 BASE_HASH="0ab5d70e6226887fc57fb33bb0eb02c4c1d23c408293725ff017de5cdd4c022a"
 SIGNATURE=re.compile(r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))",re.I)
@@ -38,11 +39,12 @@ def main():
             run("java","-cp",a.dx_jar,"com.android.dx.command.Main","--dex","--min-sdk-version=21","--output="+str(dex),extension)
         with ZipFile(a.original) as old, ZipFile(t/"unsigned.apk","w") as z:
             assert "classes2.dex" not in old.namelist()
+            replacements={"classes.dex":rebuild_dex(old.read("classes.dex"),t),
+                          "AndroidManifest.xml":edit(old.read("AndroidManifest.xml")),
+                          "resources.arsc":remove_resources(apply_palette(old.read("resources.arsc")))}
             for item in old.infolist():
-                if SIGNATURE.fullmatch(item.filename):continue
-                payload=old.read(item)
-                if item.filename=="AndroidManifest.xml":payload=edit(payload)
-                elif item.filename=="resources.arsc":payload=apply_palette(payload)
+                if SIGNATURE.fullmatch(item.filename) or removed_file(item.filename):continue
+                payload=replacements[item.filename] if item.filename in replacements else old.read(item)
                 z.writestr(item,payload)
             z.writestr("classes2.dex",dex.read_bytes(),compress_type=ZIP_DEFLATED)
         run(a.zipalign,"-f","4",t/"unsigned.apk",t/"aligned.apk")
@@ -54,12 +56,10 @@ def main():
         run(a.zipalign,"-c","4",t/"release.apk")
         with ZipFile(a.original) as old,ZipFile(t/"release.apk") as new:
             assert len(set(new.namelist()))==len(new.namelist())
-            assert {n for n in new.namelist() if not SIGNATURE.fullmatch(n)}=={n for n in old.namelist() if not SIGNATURE.fullmatch(n)}|{"classes2.dex"}
+            assert {n for n in new.namelist() if not SIGNATURE.fullmatch(n)}=={n for n in old.namelist() if not SIGNATURE.fullmatch(n) and not removed_file(n)}|{"classes2.dex"}
             for n in old.namelist():
-                if SIGNATURE.fullmatch(n):continue
-                expected=old.read(n)
-                if n=="AndroidManifest.xml":expected=edit(expected)
-                elif n=="resources.arsc":expected=apply_palette(expected)
+                if SIGNATURE.fullmatch(n) or removed_file(n):continue
+                expected=replacements[n] if n in replacements else old.read(n)
                 assert new.read(n)==expected,n
         a.out.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(t/"release.apk",a.out)
         print(a.out)

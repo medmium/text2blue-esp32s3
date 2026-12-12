@@ -1,6 +1,7 @@
 package io.github.medmium.text2blue;
 
 import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.content.DialogInterface;
 import android.os.Handler;
@@ -17,12 +18,62 @@ import java.util.concurrent.Executors;
 public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     private static final int SCREEN_MENU = 0x6f100001, TIMING_MENU = 0x6f100002;
     private static final int CONNECT=0x7f080056, CONNECTED=0x7f080057, DISCONNECT=0x7f080058,
-        NAME=0x7f080059, ABOUT=0x7f08000e, SHARE=0x7f08015d, PRIVACY=0x6f100003, AGREEMENT=0x6f100004;
+        NAME=0x7f080059, ABOUT=0x7f08000e, SHARE=0x7f08015d;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private boolean foreground, disposed;
     private Controls controls;
     private TimingDialog timing;
     private ChartPanel templates;
+    private final Handler nameHandler=new Handler(Looper.getMainLooper());
+    private BluetoothGattCharacteristic namedControl;
+    private String reportedName="";
+    private int nameAttempts;
+    private boolean nameBusy;
+    private final Runnable nameTask=new Runnable(){public void run(){publishPhoneName();}};
+
+    private String phoneName(){
+        String name=null;
+        try{
+            BluetoothAdapter adapter=BluetoothAdapter.getDefaultAdapter();
+            if(adapter!=null)name=adapter.getName();
+        }catch(SecurityException ignored){}
+        if(name==null || name.trim().isEmpty())
+            name=android.provider.Settings.Global.getString(getContentResolver(),"device_name");
+        return name==null || name.trim().isEmpty()?android.os.Build.MODEL:name.trim();
+    }
+    private void scheduleName(){
+        nameHandler.removeCallbacks(nameTask);nameAttempts=0;
+        if(y)nameHandler.postDelayed(nameTask,1200);
+        else{namedControl=null;reportedName="";}
+    }
+    private void publishPhoneName(){
+        if(disposed || !y || nameBusy)return;
+        final BluetoothGattCharacteristic control=ScreenLink.find(this);
+        if(control==null)return;
+        if(B==null || !"0000fff2-0000-1000-8000-00805f9b34fb".equals(B.getUuid().toString())){
+            retryName();return;
+        }
+        final String name=phoneName();
+        if(control==namedControl && name.equals(reportedName))return;
+        nameBusy=true;
+        worker.execute(new Runnable(){public void run(){
+            boolean ok=false;
+            try{
+                if(ScreenLink.find(ScreenActivity.this)==control){
+                    ScreenLink.publishName(control,name);ok=true;
+                }
+            }catch(Exception ignored){}
+            final boolean sent=ok;
+            nameHandler.post(new Runnable(){public void run(){
+                nameBusy=false;if(disposed)return;
+                if(sent && ScreenLink.find(ScreenActivity.this)==control){namedControl=control;reportedName=name;}
+                else retryName();
+            }});
+        }});
+    }
+    private void retryName(){
+        if(y && ++nameAttempts<6)nameHandler.postDelayed(nameTask,900);
+    }
 
     @Override public void onCreate(android.os.Bundle saved) {
         super.onCreate(saved);
@@ -49,22 +100,14 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
         name.setTitle("重命名接收器").setVisible(y).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         menu.findItem(DISCONNECT).setVisible(y);
         if(templates!=null)templates.ui.connection(menu.findItem(y?CONNECTED:CONNECT),y,deviceName);
+        scheduleName();
         if (menu.findItem(SCREEN_MENU) == null)
             menu.add(0, SCREEN_MENU, 60, "接收器屏幕").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         if (menu.findItem(TIMING_MENU) == null)
             menu.add(0, TIMING_MENU, 70, "中文输入速度").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        android.view.SubMenu legal=menu.addSubMenu(0,0,130,"协议与隐私");
-        legal.add(0,AGREEMENT,0,"用户许可协议");legal.add(0,PRIVACY,1,"隐私政策");
         return true;
     }
     @Override public boolean onOptionsItemSelected(MenuItem item) {
-        if(item.hasSubMenu())return false;
-        if(item.getItemId()==AGREEMENT || item.getItemId()==PRIVACY){
-            android.content.Intent reader=new android.content.Intent();
-            reader.setClassName(this,"com.lvgg.text2blue.WebViewActivity");
-            reader.setAction(item.getItemId()==PRIVACY?"privacy":"user_detail");
-            startActivity(reader);return true;
-        }
         if (item.getItemId() == TIMING_MENU) {
             if (timing == null) timing = new TimingDialog(this, worker);
             timing.open(); return true;
@@ -75,6 +118,7 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     }
     @Override public void onResume() {
         super.onResume(); foreground = true;
+        scheduleName();
         if (timing != null) timing.resume();
         if (controls != null && controls.dialog.isShowing()) controls.refresh();
     }
@@ -86,6 +130,7 @@ public final class ScreenActivity extends com.lvgg.text2blue.MainActivity {
     }
     @Override public void onDestroy() {
         disposed = true;
+        nameHandler.removeCallbacks(nameTask);
         if (timing != null) timing.dispose();
         if (templates != null) templates.close();
         if (controls != null) controls.handler.removeCallbacksAndMessages(null);

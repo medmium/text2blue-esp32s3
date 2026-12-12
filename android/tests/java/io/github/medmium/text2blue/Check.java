@@ -6,6 +6,14 @@ import b.a.a.a;
 import com.lvgg.text2blue.MainActivity;
 public class Check {
   public static void main(String[] ignored)throws Exception{
+    for(String[] sample:new String[][]{
+        {"ACE5","ACE5"},{" 小张的手机 ","小张的手机"},
+        {"123456789012345678","123456789012345678"},
+        {"123456789012345手机","123456789012345…"}}){
+      byte[] frame=ScreenLink.nameFrame(sample[0]);
+      assert frame[0]==0x4e && frame[1]==1 && frame.length<=20;
+      assert new String(frame,2,frame.length-2,"GBK").equals(sample[1]);
+    }
     MainActivity owner=new MainActivity(){};
     BluetoothGattCharacteristic c=new BluetoothGattCharacteristic(UUID.fromString("db6494f1-1a9d-4d42-a9f7-98b173dd5261"));
     owner.x=Arrays.asList(new BluetoothGattService(UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb"),c));

@@ -10,7 +10,7 @@ import android.graphics.drawable.Drawable;
 
 /** Line icons drawn on a 24-unit grid, scaled to the density of the host view. */
 final class DeskIcon extends Drawable {
-    enum Shape { SCREENS, LIBRARY, FOLDER, OPEN_FOLDER, DOCUMENT, DOWN, UP, BLUETOOTH, MORE, HISTORY }
+    enum Shape { SCREENS, LIBRARY, RIGHT, DOWN, UP, BLUETOOTH, MORE, HISTORY }
     private final Shape shape;
     private final int size, ink, accent;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -44,15 +44,7 @@ final class DeskIcon extends Drawable {
         case LIBRARY:
             c.drawRoundRect(3,4,8,20,1,1,p); c.drawRoundRect(9,4,13.5f,20,1,1,p);
             line(c,15,6,18.6f,5,22,18.9f,18.4f,20,15,6); break;
-        case FOLDER:
-            line(c,3,8,3,6,9,6,11,8,20,8,21,9,21,18,20,19,4,19,3,18,3,8);
-            line(c,4,10,19,10);break;
-        case OPEN_FOLDER:
-            line(c,3,17,3,6,9,6,11,8,18,8,18,10);
-            line(c,3,18,6,11,22,11,19,19,4,19,3,18);break;
-        case DOCUMENT:
-            line(c,6,3,14,3,18,7,18,21,6,21,6,3);line(c,14,3,14,8,18,8);
-            line(c,9,12,15,12);line(c,9,16,13,16);break;
+        case RIGHT:line(c,9,6,15,12,9,18);break;
         case DOWN:line(c,6,9,12,15,18,9);break;
         case UP:line(c,6,15,12,9,18,15);break;
         case BLUETOOTH:line(c,7,7,17,16,12,21,12,3,17,8,7,17);break;

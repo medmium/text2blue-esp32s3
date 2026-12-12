@@ -34,6 +34,12 @@ struct Strip {
     if(v<1000000000)return label(number(x,y,v/1000000,c),y,art::M,c);
     return label(number(x,y,v/1000000000,c),y,art::G,c);
   }
+  int glyph(int x,int y,uint16_t cp,const uint8_t* font,uint16_t color){
+    const auto* bits=bitmap(font,cp);const unsigned w=cp<127?8:16;
+    for(unsigned r=0;r<16;++r)for(unsigned k=0;k<w;++k)
+      if(bits[r*(w/8)+k/8]&(0x80>>(k%8)))pixels[(y+r)*W+x+k]=color;
+    return x+w;
+  }
 };
 inline art::Label message(Kind k) {
   switch(k){
@@ -54,23 +60,27 @@ inline art::Label message(Kind k) {
   return art::Boot;
 }
 template<class Push> void paint(Strip& b,const State& s,const Page& page,const uint8_t* font,Push push){
-  b.clear(26,panel);b.bar(0,0,3,25,teal);if(page.pages==1)b.label(9,3,art::Title,ink);
-  b.label(79,3,s.mode==rx::HostMode::Ubuntu?art::Ubuntu:art::Win,teal);
-  b.bar(139,10,5,5,s.usb?teal:dim);b.label(149,3,art::USB,s.usb?ink:dim);
-  b.bar(192,10,5,5,s.ble?teal:dim);b.label(202,3,art::BLE,s.ble?ink:dim);
+  b.clear(26,panel);b.bar(0,0,3,25,teal);
+  b.label(8,3,s.mode==rx::HostMode::Ubuntu?art::Ubuntu:art::Win,teal);
+  b.bar(68,10,5,5,s.ble?teal:dim);
+  int nameX=80,limit=page.pages>1?194:240;
+  const char16_t* name=s.peerLabel();
+  int fullWidth=0;for(auto p=name;*p;++p)fullWidth+=*p<127?8:16;
+  const bool clipped=nameX+fullWidth>limit;
+  for(;*name;++name){
+    if(clipped && nameX+(*name<127?8:16)>limit-16)break;
+    nameX=b.glyph(nameX,4,*name,font,s.ble?ink:dim);
+  }
+  if(clipped)b.glyph(nameX,4,0x2026,font,dim);
   if(page.pages>1){
-    int x=b.number(9,3,page.number,dim);x=b.label(x,3,art::Slash,dim);b.number(x,3,page.pages,dim);
+    int x=b.number(196,3,page.number,dim);x=b.label(x,3,art::Slash,dim);b.number(x,3,page.pages,dim);
   }
   b.bar(0,25,240,1,rule);push(0,26,b.pixels);
   for(unsigned row=0;row<3;++row){
     b.clear(17,bg);int x=8;
     const auto& line=page.lines[row];
     for(unsigned j=0;j<line.length;++j){
-      const auto cp=line.cp[j];const auto* bits=bitmap(font,cp);
-      unsigned w=cp<127?8:16;
-      for(unsigned r=0;r<16;++r)for(unsigned k=0;k<w;++k)
-        if(bits[r*(w/8)+k/8]&(0x80>>(k%8)))b.pixels[r*W+x+k]=ink;
-      x+=w;
+      x=b.glyph(x,0,line.cp[j],font,ink);
     }
     if(!row && page.pages==1 && !line.length && !page.lines[1].length && !page.lines[2].length){
       // Pre-rendered labels are 18 pixels high so use a taller temporary strip here.

@@ -224,9 +224,8 @@ final class ChartPanel {
             face=row();face.setFocusable(true);
             face.setPadding(dp(3+Math.min(5,entry.depth)*12),0,dp(4),0);face.setBackground(ui.touch(ui.paper,0,0));
             arrow=new ImageView(host);arrow.setScaleType(ImageView.ScaleType.CENTER);
-            arrow.setImageDrawable(ui.icon(tree.isOpen(node.id)?DeskIcon.Shape.OPEN_FOLDER:
-                tree.hasChildren(node.id)?DeskIcon.Shape.FOLDER:DeskIcon.Shape.DOCUMENT,19,
-                tree.hasChildren(node.id)?ui.accent:ui.muted));
+            if(tree.hasChildren(node.id))
+                arrow.setImageDrawable(ui.icon(tree.isOpen(node.id)?DeskIcon.Shape.DOWN:DeskIcon.Shape.RIGHT,18,ui.accent));
             face.addView(arrow,dp(44),-1);
             arrow.setFocusable(true);arrow.setOnClickListener(new View.OnClickListener(){public void onClick(View v){toggleChildren();}});
             name=new ChartNameField(host,node.title,"条目名称",this,ui);
@@ -270,7 +269,7 @@ final class ChartPanel {
             face.setContentDescription(active?null:"条目："+node.title);
             delete.setContentDescription("删除："+node.title);
             boolean branch=tree.hasChildren(node.id);
-            arrow.setVisibility(active?View.GONE:View.VISIBLE);arrow.setClickable(branch);arrow.setFocusable(branch);
+            arrow.setVisibility(active?View.GONE:branch?View.VISIBLE:View.INVISIBLE);arrow.setClickable(branch);arrow.setFocusable(branch);
             arrow.setImportantForAccessibility(branch?View.IMPORTANT_FOR_ACCESSIBILITY_YES:View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             arrow.setContentDescription(branch?(tree.isOpen(node.id)?"收起子项：":"展开子项：")+node.title:null);
             add.setContentDescription("在"+node.title+"下新建");add.setVisibility(active?View.GONE:View.VISIBLE);

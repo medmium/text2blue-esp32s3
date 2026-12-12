@@ -88,7 +88,7 @@ def app_start():
  time.sleep(.7)
  for _ in range(5):
   n=ui()
-  if item(n,'同意'):tap('同意',n);continue
+  assert not item(n,'同意') and not item(n,'不同意'), 'Unexpected first-run agreement prompt'
   if item(n,'关闭') and (item(n,'正在扫描') or not item(n,'展开病历模板')):tap('关闭',n);continue
   if item(n,'展开病历模板'):return n
   time.sleep(.5)

@@ -4,8 +4,9 @@ import struct
 PACKAGE = "io.github.medmium.text2blue.screen"
 ACTIVITY = "io.github.medmium.text2blue.ScreenActivity"
 LABEL = "跨屏通·屏控版"
-VERSION = "1.8.1-screen.15"
-OLD_PAGES = {"com.lvgg.text2blue.ui.ShareActivity", "com.lvgg.text2blue.ui.AboutActivity"}
+VERSION = "1.8.1-screen.16"
+OLD_PAGES = {"com.lvgg.text2blue.ui.ShareActivity", "com.lvgg.text2blue.ui.AboutActivity",
+             "com.lvgg.text2blue.WebViewActivity"}
 
 def u16(b, i): return struct.unpack_from("<H", b, i)[0]
 def u32(b, i): return struct.unpack_from("<I", b, i)[0]
@@ -54,7 +55,7 @@ def edit(xml):
             continue
         launcher = activity_name=="com.lvgg.text2blue.MainActivity"
         changes = {}
-        if elem=="manifest": changes.update(package=PACKAGE,versionCode=16,versionName=VERSION)
+        if elem=="manifest": changes.update(package=PACKAGE,versionCode=17,versionName=VERSION)
         if elem=="application" or launcher: changes["label"]=LABEL
         if launcher: changes["name"]=ACTIVITY
         for key,value in changes.items():

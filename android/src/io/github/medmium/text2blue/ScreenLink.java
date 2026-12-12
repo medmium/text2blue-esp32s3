@@ -3,6 +3,7 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattService;
 import com.lvgg.text2blue.MainActivity;
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.util.UUID;
 
 final class ScreenLink {
@@ -14,6 +15,28 @@ final class ScreenLink {
         return null;
     }
     private static b.a.a.a connection(){return b.a.a.a.d();}
+    static byte[] nameFrame(String name){
+        Charset gbk=Charset.forName("GBK");
+        byte[] text=name.trim().replaceAll("\\p{Cntrl}", " ").getBytes(gbk);
+        int length=text.length;
+        if(length>18){
+            // Leave room for the GBK ellipsis, ending on a complete character.
+            length=0;
+            while(length<16){
+                int next=length+((text[length]&255)>=0x81?2:1);
+                if(next>16)break;
+                length=next;
+            }
+            byte[] dots="…".getBytes(gbk);
+            System.arraycopy(dots,0,text,length,dots.length);length+=dots.length;
+        }
+        byte[] frame=new byte[2+length];frame[0]=0x4e;frame[1]=1;
+        System.arraycopy(text,0,frame,2,length);return frame;
+    }
+    static void publishName(BluetoothGattCharacteristic c,String name) throws Exception {
+        byte[] frame=nameFrame(name);
+        if(connection().i(c,frame,frame.length)!=frame.length)throw new IOException("设备名写入失败");
+    }
     static byte[] report(BluetoothGattCharacteristic c) throws Exception {
         byte[] b=connection().g(c,true);
         if (b==null || b.length!=5 || b[0]!=0x53 || b[1]!=1 || b[2]<0 || b[2]>1 || b[3]<1 || b[3]>100)
